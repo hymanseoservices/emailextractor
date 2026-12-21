@@ -2745,7 +2745,7 @@ def _rv_random_headers(referer=""):
         "User-Agent": profile["User-Agent"],
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
         "Accept-Language": "en-US,en;q=0.9",
-        "Accept-Encoding": "gzip, deflate, br",
+        "Accept-Encoding": "gzip, deflate",
         "Upgrade-Insecure-Requests": "1",
         "DNT": "1",
         "Connection": "keep-alive",
