@@ -2975,7 +2975,8 @@ def v22_scan_site(website, delay=1.0, use_browser=False, max_pages=25,
         "is_vendor": False, "vendor_reason": "", "kinds": set(), "root_domain": "",
     }
     say = progress_cb or (lambda *args, **kwargs: None)
-    is_cancelled = lambda: bool(cancel_event and cancel_event.is_set())
+    _site_deadline = time.monotonic() + 45.0
+    is_cancelled = lambda: bool((cancel_event and cancel_event.is_set()) or time.monotonic() > _site_deadline)
     norm = ensure_url(website)
     if not norm:
         scan["errors"].append("Invalid URL")
