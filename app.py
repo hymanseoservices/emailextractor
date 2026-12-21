@@ -2703,7 +2703,7 @@ V22_SKIP_WORDS = (
 
 V23_GOV_LABELS = {"gov", "govt", "gouv", "gob", "go", "gc"}
 V23_EDU_LABELS = {"edu", "ac"}
-V23_MIN_SITE_SECONDS = 12.0
+V23_MIN_SITE_SECONDS = 15.0
 
 def v23_restricted_domain(domain):
     host = str(domain or "").strip().lower().split("@")[-1].strip(".")
