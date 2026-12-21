@@ -46,6 +46,22 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
+import subprocess, sys
+
+@st.cache_resource
+def _ensure_playwright_chromium():
+    if os.environ.get("STREAMLIT_SHARING_MODE") or os.path.exists("/mount/src"):
+        try:
+            subprocess.run(
+                [sys.executable, "-m", "playwright", "install", "chromium"],
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except Exception:
+            pass
+
+_ensure_playwright_chromium()
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 SMTP_CONFIG_FILE = os.path.join(BASE_DIR, "smtp_config.json")
 HISTORY_DB = os.path.join(BASE_DIR, "seo_smart_crawler_history.sqlite3")
