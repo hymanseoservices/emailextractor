@@ -3136,7 +3136,7 @@ def v21_scan_site(website, delay=1.0, use_browser=False, max_pages=25,
         }
 
     scan = v22_scan_site(
-        website, delay=delay, use_browser=use_browser, max_pages=max_pages,
+        website, delay=0.0, use_browser=use_browser, max_pages=max_pages,
         use_contact_pages=use_contact_pages, proxy_url=proxy_url,
         progress_cb=progress_cb, cancel_event=cancel_event,
     )
