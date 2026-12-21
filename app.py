@@ -2661,27 +2661,34 @@ def v21_scan_site(website, delay=1.0, use_browser=False, max_pages=25, use_conta
 
 
 # =========================================================
-# 14A. EMAIL ENGINE V22 — isolated sessions, smart discovery, parallel pages
+# 14A. EMAIL ENGINE V23.1 — REAL VISITOR, COOKIES, REFERER & STEALTH
 # =========================================================
-VERSION = "23.0"
-V22_TIMEOUT = (8, 22)
-V22_PAGE_WORKERS = 5
+import random as _rv_random
+
+VERSION = "23.1"
+V22_TIMEOUT = (10, 25)
+V22_PAGE_WORKERS = 3
 V22_MAX_SITEMAP_URLS = 120
 V22_CORE_KINDS = [
     "Contact Us", "Terms of Service", "Privacy Policy", "About",
-    "Advertise / Partner",
+    "Advertise / Partner", "Support", "FAQ", "Press", "Legal",
 ]
 V22_KIND_PRIORITY = {
-    "Contact Us": 0, "About": 1, "Terms of Service": 2, "Privacy Policy": 3,
-    "Business Inquiries": 4, "Editorial": 5, "Advertise / Partner": 6,
-    "Our Team": 7, "Careers": 8, "Support": 9, "Advertiser Information": 10,
+    "Contact Us": 0, "About": 1, "Support": 2, "Business Inquiries": 3,
+    "Advertise / Partner": 4, "Editorial": 5, "Terms of Service": 6,
+    "Privacy Policy": 7, "Legal": 8, "Press": 9, "Our Team": 10,
+    "FAQ": 11, "Careers": 12, "Advertiser Information": 13,
 }
 V22_FALLBACK_PATHS = {
-    "Contact Us": ("/contact", "/contact-us", "/contactus", "/get-in-touch"),
-    "About": ("/about", "/about-us", "/aboutus", "/our-story"),
+    "Contact Us": ("/contact", "/contact-us", "/contactus", "/get-in-touch", "/reach-us"),
+    "About": ("/about", "/about-us", "/aboutus", "/our-story", "/company"),
     "Terms of Service": ("/terms", "/terms-of-service", "/terms-and-conditions", "/terms-of-use"),
     "Privacy Policy": ("/privacy", "/privacy-policy", "/privacy-notice"),
-    "Support": ("/support", "/help", "/help-center"),
+    "Support": ("/support", "/help", "/help-center", "/customer-service"),
+    "Legal": ("/legal", "/impressum", "/imprint", "/disclaimer"),
+    "Press": ("/press", "/media", "/newsroom"),
+    "FAQ": ("/faq", "/faqs"),
+    "Advertise / Partner": ("/advertise", "/partners", "/write-for-us", "/contribute"),
 }
 V22_KIND_PATTERNS = [
     ("Contact Us", r"contact(?:\s*us)?|contactus|get-in-touch|get in touch|reach-us|reach us|contact button"),
@@ -2689,6 +2696,9 @@ V22_KIND_PATTERNS = [
     ("Privacy Policy", r"privacy(?: policy| notice)?|gdpr|data protection"),
     ("About", r"about(?: us)?|who we are|our story|company profile|our company"),
     ("Support", r"support|help(?: desk)?|customer service"),
+    ("FAQ", r"\bfaq\b|\bfaqs\b|frequently asked"),
+    ("Press", r"press|newsroom|media room"),
+    ("Legal", r"legal|compliance|imprint|impressum"),
     ("Advertiser Information", r"advertiser information|advertising information|media kit|media-kit"),
     ("Business Inquiries", r"business inquiries|business enquiry|business inquiry|business contact|partnership inquiry"),
     ("Advertise / Partner", r"advertis|write-for-us|write for us|guest post|guest-post|partner|contribute|sponsor"),
@@ -2698,12 +2708,63 @@ V22_KIND_PATTERNS = [
 ]
 V22_SKIP_WORDS = (
     "login", "log-in", "register", "sign-up", "signup", "cart", "checkout",
-    "search", "our-services", "services", "pagination",
+    "pagination",
 )
 
 V23_GOV_LABELS = {"gov", "govt", "gouv", "gob", "go", "gc"}
 V23_EDU_LABELS = {"edu", "ac"}
 V23_MIN_SITE_SECONDS = 15.0
+
+_RV_BROWSER_PROFILES = [
+    {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Sec-Ch-Ua": '"Google Chrome";v="131", "Chromium";v="131", "Not_A Brand";v="24"',
+        "Sec-Ch-Ua-Mobile": "?0",
+        "Sec-Ch-Ua-Platform": '"Windows"',
+    },
+    {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0",
+        "Sec-Ch-Ua": '"Chromium";v="130", "Microsoft Edge";v="130", "Not?A_Brand";v="99"',
+        "Sec-Ch-Ua-Mobile": "?0",
+        "Sec-Ch-Ua-Platform": '"Windows"',
+    },
+    {
+        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Sec-Ch-Ua": '"Google Chrome";v="131", "Chromium";v="131", "Not_A Brand";v="24"',
+        "Sec-Ch-Ua-Mobile": "?0",
+        "Sec-Ch-Ua-Platform": '"macOS"',
+    },
+    {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:132.0) Gecko/20100101 Firefox/132.0",
+    },
+]
+
+def _rv_random_headers(referer=""):
+    profile = _rv_random.choice(_RV_BROWSER_PROFILES)
+    headers = {
+        "User-Agent": profile["User-Agent"],
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Accept-Encoding": "gzip, deflate, br",
+        "Upgrade-Insecure-Requests": "1",
+        "DNT": "1",
+        "Connection": "keep-alive",
+        "Sec-Fetch-Dest": "document",
+        "Sec-Fetch-Mode": "navigate",
+        "Sec-Fetch-Site": "same-origin" if referer else "none",
+        "Sec-Fetch-User": "?1",
+        "Cache-Control": "max-age=0",
+    }
+    for k in ("Sec-Ch-Ua", "Sec-Ch-Ua-Mobile", "Sec-Ch-Ua-Platform"):
+        if k in profile:
+            headers[k] = profile[k]
+    if referer:
+        headers["Referer"] = referer
+    return headers
+
+def _rv_human_sleep(base_delay=0.8):
+    base = max(0.2, float(base_delay or 0.5))
+    time.sleep(base + _rv_random.uniform(0.15, 0.95))
 
 def v23_restricted_domain(domain):
     host = str(domain or "").strip().lower().split("@")[-1].strip(".")
@@ -2740,26 +2801,28 @@ def v22_kind(text):
             return kind
     return "Other"
 
-def _v22_new_session(proxy_url=""):
+def _v22_new_session(proxy_url="", referer=""):
     sess = requests.Session()
-    sess.headers.update({
-        "User-Agent": SESSION.headers.get("User-Agent", "Mozilla/5.0"),
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        "Accept-Language": "en-US,en;q=0.9",
-    })
+    sess.headers.update(_rv_random_headers(referer=referer))
     if proxy_url:
         sess.proxies.update({"http": proxy_url, "https": proxy_url})
-    # Retry policy is controlled explicitly in _v22_fetch: at most one retry.
-    adapter = HTTPAdapter(max_retries=0, pool_connections=8, pool_maxsize=8)
+    adapter = HTTPAdapter(max_retries=0, pool_connections=10, pool_maxsize=10)
     sess.mount("http://", adapter)
     sess.mount("https://", adapter)
     return sess
 
-def _v22_browser_soup(url, proxy_url="", timeout_ms=25000):
+def _v22_browser_soup(url, proxy_url="", timeout_ms=30000):
     try:
         from playwright.sync_api import sync_playwright
         with sync_playwright() as p:
-            opts = {"headless": True}
+            opts = {
+                "headless": True,
+                "args": [
+                    "--disable-blink-features=AutomationControlled",
+                    "--no-sandbox",
+                    "--disable-dev-shm-usage",
+                ],
+            }
             if proxy_url:
                 pp = urlparse(proxy_url)
                 cfg = {"server": f"{pp.scheme}://{pp.hostname}:{pp.port}"}
@@ -2769,13 +2832,30 @@ def _v22_browser_soup(url, proxy_url="", timeout_ms=25000):
                     cfg["password"] = unquote(pp.password)
                 opts["proxy"] = cfg
             browser = p.chromium.launch(**opts)
-            page = browser.new_page()
+            context = browser.new_context(
+                viewport={"width": 1366, "height": 768},
+                user_agent=_rv_random.choice(_RV_BROWSER_PROFILES)["User-Agent"],
+                locale="en-US",
+            )
+            page = context.new_page()
+            page.add_init_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined});")
             page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
+            page.wait_for_timeout(_rv_random.randint(1800, 3200))
             try:
-                page.wait_for_load_state("networkidle", timeout=min(5000, timeout_ms))
+                page.mouse.move(320, 420)
+                page.evaluate("window.scrollTo(0, document.body.scrollHeight * 0.45)")
+                page.wait_for_timeout(900)
+                page.evaluate("window.scrollTo(0, document.body.scrollHeight * 0.9)")
+                page.wait_for_timeout(900)
             except Exception:
                 pass
             html = page.content()
+            if _looks_like_challenge(html):
+                for _ in range(4):
+                    page.wait_for_timeout(2000)
+                    html = page.content()
+                    if not _looks_like_challenge(html):
+                        break
             browser.close()
         if _looks_like_challenge(html):
             return None
@@ -2783,21 +2863,24 @@ def _v22_browser_soup(url, proxy_url="", timeout_ms=25000):
     except Exception:
         return None
 
-def _v22_fetch(url, delay=0, proxy_url="", use_browser=False):
-    """Fetch a page with bounded retries for transient HTTP/network failures."""
+def _v22_fetch(url, delay=0, proxy_url="", use_browser=False, session=None, referer=""):
+    """Fetch a page like a real visitor: cookies, referer, random jitter, and Playwright stealth fallback."""
     last_error = "Unknown error"
-    retryable_statuses = {408, 425, 429, 500, 502, 503, 504}
-    for attempt in range(3):
-        if delay and delay > 0:
-            time.sleep(float(delay))
-        try:
-            with _v22_new_session(proxy_url) as sess:
-                response = sess.get(url, timeout=V22_TIMEOUT, allow_redirects=True)
+    retryable_statuses = {403, 408, 425, 429, 500, 502, 503, 504}
+    own_session = session is None
+    sess = _v22_new_session(proxy_url, referer=referer) if own_session else session
+    try:
+        for attempt in range(3):
+            if delay and delay > 0:
+                _rv_human_sleep(delay)
+            try:
+                req_headers = _rv_random_headers(referer=referer)
+                response = sess.get(url, timeout=V22_TIMEOUT, allow_redirects=True, headers=req_headers)
                 code = response.status_code
                 if code >= 400:
                     last_error = f"HTTP {code}"
                     if code in retryable_statuses and attempt < 2:
-                        time.sleep(0.6 * (attempt + 1))
+                        time.sleep((1.2 * (attempt + 1)) + _rv_random.uniform(0.3, 1.0))
                         continue
                     break
                 content_type = response.headers.get("Content-Type", "").lower()
@@ -2809,23 +2892,29 @@ def _v22_fetch(url, delay=0, proxy_url="", use_browser=False):
                     last_error = "Bot/Cloudflare challenge"
                     break
                 return BeautifulSoup(response.content, "html.parser"), final_url, None
-        except requests.RequestException as exc:
-            last_error = f"{type(exc).__name__}: {str(exc)[:160]}"
-            if attempt < 2:
-                time.sleep(0.6 * (attempt + 1))
-                continue
-            break
+            except requests.RequestException as exc:
+                last_error = f"{type(exc).__name__}: {str(exc)[:160]}"
+                if attempt < 2:
+                    time.sleep((1.0 * (attempt + 1)) + _rv_random.uniform(0.2, 0.8))
+                    continue
+                break
+    finally:
+        if own_session:
+            try:
+                sess.close()
+            except Exception:
+                pass
     if use_browser:
-        browser_soup = _v22_browser_soup(url, proxy_url=proxy_url, timeout_ms=20000)
+        browser_soup = _v22_browser_soup(url, proxy_url=proxy_url, timeout_ms=28000)
         if browser_soup is not None:
             return browser_soup, url, None
     return None, None, last_error
 
-def _v22_sitemap_candidates(root, delay, proxy_url, use_browser):
+def _v22_sitemap_candidates(root, delay, proxy_url, use_browser, session=None):
     """Read robots.txt sitemap declarations, then standard sitemap.xml; follow index files."""
     candidates, seen_maps, page_urls = [], set(), set()
     robots_url = urljoin(root + "/", "robots.txt")
-    robots_soup, robots_final, _ = _v22_fetch(robots_url, 0, proxy_url, False)
+    robots_soup, robots_final, _ = _v22_fetch(robots_url, 0, proxy_url, False, session=session, referer=root + "/")
     if robots_soup:
         robots_text = robots_soup.get_text("\n", strip=True)
         for line in robots_text.splitlines():
@@ -2837,13 +2926,12 @@ def _v22_sitemap_candidates(root, delay, proxy_url, use_browser):
     if standard:
         candidates.append(standard)
 
-    # A bounded sitemap index walk prevents crawling arbitrary sitemap archives.
     while candidates and len(seen_maps) < 12 and len(page_urls) < V22_MAX_SITEMAP_URLS:
         sitemap_url = candidates.pop(0)
         if sitemap_url in seen_maps:
             continue
         seen_maps.add(sitemap_url)
-        soup, _, err = _v22_fetch(sitemap_url, 0, proxy_url, use_browser)
+        soup, _, err = _v22_fetch(sitemap_url, 0, proxy_url, use_browser, session=session, referer=root + "/")
         if not soup:
             continue
         for loc in soup.find_all("loc"):
@@ -2878,135 +2966,138 @@ def v22_scan_site(website, delay=1.0, use_browser=False, max_pages=25,
         return scan
 
     host = get_host(norm)
-    home_soup, final_url, err = None, None, "Not tried"
-    # Try normalized host variants until the homepage succeeds; successful homepage is parsed once.
-    for candidate in (f"https://{host}/", f"https://www.{host}/", f"http://{host}/"):
-        if is_cancelled():
-            scan["errors"].append("Skipped by user")
+    site_session = _v22_new_session(proxy_url=proxy_url)
+    try:
+        home_soup, final_url, err = None, None, "Not tried"
+        for candidate in (f"https://{host}/", f"https://www.{host}/", f"http://{host}/"):
+            if is_cancelled():
+                scan["errors"].append("Skipped by user")
+                return scan
+            home_soup, final_url, err = _v22_fetch(candidate, delay, proxy_url, use_browser, session=site_session)
+            if home_soup is not None:
+                break
+        if home_soup is None:
+            scan["errors"].append(f"Homepage: {err}")
+            scan["page_log"].append(f"Homepage | {norm} | FAILED ({err})")
             return scan
-        home_soup, final_url, err = _v22_fetch(candidate, delay, proxy_url, use_browser)
-        if home_soup is not None:
-            break
-    if home_soup is None:
-        scan["errors"].append(f"Homepage: {err}")
-        scan["page_log"].append(f"Homepage | {norm} | FAILED ({err})")
-        return scan
 
-    parsed = urlparse(final_url or norm)
-    root = f"{parsed.scheme}://{parsed.netloc}"
-    scan["root_domain"] = get_root_domain(final_url or norm)
-    scan["is_live"] = True
-    visited = {normalize_url(final_url or norm) or (final_url or norm)}
+        home_ref = final_url or norm
+        parsed = urlparse(home_ref)
+        root = f"{parsed.scheme}://{parsed.netloc}"
+        scan["root_domain"] = get_root_domain(home_ref)
+        scan["is_live"] = True
+        visited = {normalize_url(home_ref) or home_ref}
 
-    def absorb(page_url, soup, kind):
-        found = v21_extract(soup, str(soup)[:800000])
-        new_count = 0
-        for email, method in found.items():
-            if v23_is_restricted_email(email):
+        def absorb(page_url, soup, kind):
+            found = v21_extract(soup, str(soup))
+            new_count = 0
+            for email, method in found.items():
+                if v23_is_restricted_email(email):
+                    continue
+                if email not in scan["emails"]:
+                    scan["emails"][email] = {"page": page_url, "kind": kind, "method": method}
+                    new_count += 1
+            scan["pages"].append(f"{kind}: {page_url}")
+            scan["kinds"].add(kind)
+            scan["page_log"].append(f"{kind} | {page_url} | {len(found)} email(s) ({new_count} new) | OK")
+            if not scan["title"] and soup.title:
+                scan["title"] = clean_text(soup.title.get_text())[:150]
+            scan["socials"].update(_extract_socials(soup))
+            scan["phones"].update(_extract_phones(soup))
+            vendor, reason = detect_vendor_site(soup, "")
+            if vendor:
+                scan["is_vendor"] = True
+                if reason and reason not in scan["vendor_reason"]:
+                    scan["vendor_reason"] = (scan["vendor_reason"] + "; " + reason).strip("; ")
+
+        try:
+            absorb(home_ref, home_soup, "Homepage")
+        except Exception as exc:
+            scan["errors"].append(f"Homepage extraction: {type(exc).__name__}: {str(exc)[:160]}")
+            scan["page_log"].append(f"Homepage | {home_ref} | EXTRACTION ERROR")
+        if not use_contact_pages or is_cancelled():
+            return scan
+
+        discovered = {}
+        def add_candidate(url, anchor_text=""):
+            clean = normalize_url(url)
+            if not clean or not same_domain(clean, root) or is_asset(clean):
+                return
+            combined = f"{anchor_text} {urlparse(clean).path}"
+            kind = v22_kind(combined)
+            if kind != "Other" and clean not in visited:
+                discovered.setdefault(clean, kind)
+
+        for anchor in home_soup.find_all("a", href=True):
+            label = clean_text(anchor.get_text(" ", strip=True)) + " " + clean_text(anchor.get("aria-label", ""))
+            add_candidate(urljoin(home_ref, anchor["href"]), label)
+
+        try:
+            for sitemap_url in _v22_sitemap_candidates(root, delay, proxy_url, use_browser, session=site_session):
+                kind = v22_kind(urlparse(sitemap_url).path)
+                if kind != "Other" and sitemap_url not in visited:
+                    discovered.setdefault(sitemap_url, kind)
+        except Exception as sitemap_exc:
+            scan["errors"].append(f"Sitemap discovery: {str(sitemap_exc)[:140]}")
+
+        discovered_kinds = set(discovered.values())
+        for fallback_kind, fallback_paths in V22_FALLBACK_PATHS.items():
+            if fallback_kind in discovered_kinds:
                 continue
-            if email not in scan["emails"]:
-                scan["emails"][email] = {"page": page_url, "kind": kind, "method": method}
-                new_count += 1
-        scan["pages"].append(f"{kind}: {page_url}")
-        scan["kinds"].add(kind)
-        scan["page_log"].append(f"{kind} | {page_url} | {len(found)} email(s) ({new_count} new) | OK")
-        if not scan["title"] and soup.title:
-            scan["title"] = clean_text(soup.title.get_text())[:150]
-        scan["socials"].update(_extract_socials(soup))
-        scan["phones"].update(_extract_phones(soup))
-        vendor, reason = detect_vendor_site(soup, "")
-        if vendor:
-            scan["is_vendor"] = True
-            if reason and reason not in scan["vendor_reason"]:
-                scan["vendor_reason"] = (scan["vendor_reason"] + "; " + reason).strip("; ")
+            for fallback_path in fallback_paths:
+                fallback_url = normalize_url(root.rstrip("/") + fallback_path)
+                if fallback_url and fallback_url not in visited:
+                    discovered.setdefault(fallback_url, fallback_kind)
+                    break
 
-    try:
-        absorb(final_url or norm, home_soup, "Homepage")
-    except Exception as exc:
-        scan["errors"].append(f"Homepage extraction: {type(exc).__name__}: {str(exc)[:160]}")
-        scan["page_log"].append(f"Homepage | {final_url or norm} | EXTRACTION ERROR")
-    if not use_contact_pages or is_cancelled():
-        return scan
+        ordered = sorted(discovered.items(), key=lambda item: (V22_KIND_PRIORITY.get(item[1], 99), item[0]))
+        ordered = ordered[:max(0, int(max_pages) - len(visited))]
+        say("queue", {"pending": len(ordered), "completed": 1, "current_url": home_ref})
 
-    discovered = {}
-    def add_candidate(url, anchor_text=""):
-        clean = normalize_url(url)
-        if not clean or not same_domain(clean, root) or is_asset(clean):
-            return
-        combined = f"{anchor_text} {urlparse(clean).path}"
-        kind = v22_kind(combined)
-        if kind != "Other" and clean not in visited:
-            discovered.setdefault(clean, kind)
-
-    # One pass over homepage anchors; anchor text and URL are both considered.
-    for anchor in home_soup.find_all("a", href=True):
-        label = clean_text(anchor.get_text(" ", strip=True)) + " " + clean_text(anchor.get("aria-label", ""))
-        add_candidate(urljoin(final_url or norm, anchor["href"]), label)
-
-    # Add recognized Contact/About/Terms/Privacy and outreach pages found in
-    # robots.txt declarations and nested sitemap indexes.
-    try:
-        for sitemap_url in _v22_sitemap_candidates(root, delay, proxy_url, use_browser):
-            kind = v22_kind(urlparse(sitemap_url).path)
-            if kind != "Other" and sitemap_url not in visited:
-                discovered.setdefault(sitemap_url, kind)
-    except Exception as sitemap_exc:
-        scan["errors"].append(f"Sitemap discovery: {str(sitemap_exc)[:140]}")
-
-    discovered_kinds = set(discovered.values())
-    for fallback_kind, fallback_paths in V22_FALLBACK_PATHS.items():
-        if fallback_kind in discovered_kinds:
-            continue
-        for fallback_path in fallback_paths:
-            fallback_url = normalize_url(root.rstrip("/") + fallback_path)
-            if fallback_url and fallback_url not in visited:
-                discovered.setdefault(fallback_url, fallback_kind)
-                break
-
-    ordered = sorted(discovered.items(), key=lambda item: (V22_KIND_PRIORITY.get(item[1], 99), item[0]))
-    ordered = ordered[:max(0, int(max_pages) - len(visited))]
-    say("queue", {"pending": len(ordered), "completed": 1, "current_url": final_url or norm})
-
-    # Parallel page fetches; extraction is absorbed as soon as each response arrives.
-    max_workers = max(1, min(V22_PAGE_WORKERS, len(ordered) or 1))
-    with ThreadPoolExecutor(max_workers=max_workers) as pool:
-        futures = {}
-        for url, kind in ordered:
-            if is_cancelled():
-                break
-            futures[pool.submit(_v22_fetch, url, delay, proxy_url, use_browser)] = (url, kind)
-        completed = 1
-        for future in as_completed(futures):
-            url, kind = futures[future]
-            if is_cancelled():
-                scan["page_log"].append(f"{kind} | {url} | - | SKIPPED")
-                continue
-            try:
-                soup, final_page_url, page_error = future.result()
-            except Exception as exc:
-                soup, final_page_url, page_error = None, None, str(exc)[:180]
-            completed += 1
-            if soup is None:
-                scan["page_log"].append(f"{kind} | {url} | - | FAILED ({page_error})")
-                scan["errors"].append(f"{kind}: {url} — {page_error}")
-            else:
-                final_page_url = final_page_url or url
-                final_key = normalize_url(final_page_url) or final_page_url
-                if final_key not in visited:
-                    visited.add(final_key)
-                    try:
-                        absorb(final_page_url, soup, kind)
-                    except Exception as exc:
-                        detail = f"{type(exc).__name__}: {str(exc)[:160]}"
-                        scan["errors"].append(f"{kind}: {final_page_url} — extraction error: {detail}")
-                        scan["page_log"].append(f"{kind} | {final_page_url} | EXTRACTION ERROR ({detail})")
-            try:
-                say("page", {
-                    "completed": completed, "pending": max(0, len(ordered) + 1 - completed),
-                    "current_url": url, "emails_found": len(scan["emails"]),
-                })
-            except Exception:
-                pass
+        max_workers = 1 if use_browser else max(1, min(V22_PAGE_WORKERS, len(ordered) or 1))
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            futures = {}
+            for url, kind in ordered:
+                if is_cancelled():
+                    break
+                futures[pool.submit(_v22_fetch, url, delay, proxy_url, use_browser, site_session, home_ref)] = (url, kind)
+            completed = 1
+            for future in as_completed(futures):
+                url, kind = futures[future]
+                if is_cancelled():
+                    scan["page_log"].append(f"{kind} | {url} | - | SKIPPED")
+                    continue
+                try:
+                    soup, final_page_url, page_error = future.result()
+                except Exception as exc:
+                    soup, final_page_url, page_error = None, None, str(exc)[:180]
+                completed += 1
+                if soup is None:
+                    scan["page_log"].append(f"{kind} | {url} | - | FAILED ({page_error})")
+                    scan["errors"].append(f"{kind}: {url} — {page_error}")
+                else:
+                    final_page_url = final_page_url or url
+                    final_key = normalize_url(final_page_url) or final_page_url
+                    if final_key not in visited:
+                        visited.add(final_key)
+                        try:
+                            absorb(final_page_url, soup, kind)
+                        except Exception as exc:
+                            detail = f"{type(exc).__name__}: {str(exc)[:160]}"
+                            scan["errors"].append(f"{kind}: {final_page_url} — extraction error: {detail}")
+                            scan["page_log"].append(f"{kind} | {final_page_url} | EXTRACTION ERROR ({detail})")
+                try:
+                    say("page", {
+                        "completed": completed, "pending": max(0, len(ordered) + 1 - completed),
+                        "current_url": url, "emails_found": len(scan["emails"]),
+                    })
+                except Exception:
+                    pass
+    finally:
+        try:
+            site_session.close()
+        except Exception:
+            pass
     if is_cancelled():
         scan["errors"].append("Skipped by user; partial results preserved")
     return scan
