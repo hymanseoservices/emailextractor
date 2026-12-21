@@ -2701,7 +2701,7 @@ V22_SKIP_WORDS = (
     "search", "our-services", "services", "pagination",
 )
 
-V23_GOV_LABELS = {"gov", "govt", "gouv", "gc"}
+V23_GOV_LABELS = {"gov", "govt", "gouv", "gob", "go", "gc"}
 V23_EDU_LABELS = {"edu", "ac"}
 V23_MIN_SITE_SECONDS = 12.0
 
