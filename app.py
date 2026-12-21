@@ -3177,7 +3177,7 @@ def _extract_socials(soup):
     for script in soup.find_all("script"):
         raw = script.string or script.get_text("")
         if raw and len(raw) < 500000:
-            candidates.extend(re.findall(r"https?://[^\s"'<>\\]+", raw))
+            candidates.extend(re.findall(r'''https?://[^\s"'<>\\]+''', raw))
     for value in candidates:
         value = unescape(value).strip().rstrip("),.;]")
         try:
