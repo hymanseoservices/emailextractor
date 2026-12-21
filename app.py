@@ -3014,7 +3014,7 @@ def v22_scan_site(website, delay=1.0, use_browser=False, max_pages=25,
 # V22 keeps the public scanner name used by the existing UI and other tools.
 def v21_scan_site(website, delay=1.0, use_browser=False, max_pages=25,
                   use_contact_pages=True, proxy_url="", progress_cb=None,
-                  cancel_event=None):
+                  cancel_event=None, min_site_seconds=15.0):
     started = time.monotonic()
     norm = ensure_url(website)
     host = get_host(norm) if norm else ""
@@ -3032,7 +3032,13 @@ def v21_scan_site(website, delay=1.0, use_browser=False, max_pages=25,
         use_contact_pages=use_contact_pages, proxy_url=proxy_url,
         progress_cb=progress_cb, cancel_event=cancel_event,
     )
-    remaining = V23_MIN_SITE_SECONDS - (time.monotonic() - started)
+    # User-configured minimum time per website. This is a minimum, not a
+    # hard timeout: all queued pages are allowed to finish before the next site.
+    try:
+        minimum_time = max(0.0, min(float(min_site_seconds), 3600.0))
+    except (TypeError, ValueError):
+        minimum_time = V23_MIN_SITE_SECONDS
+    remaining = minimum_time - (time.monotonic() - started)
     if remaining > 0 and not (cancel_event and cancel_event.is_set()):
         time.sleep(remaining)
     scan["scan_seconds"] = round(time.monotonic() - started, 2)
@@ -4019,6 +4025,21 @@ elif page == "📧 Email Extraction":
             workers = st.number_input("Sites ek saath (slow & safe = 2 se 3)", 1, 10, 3, disabled=use_browser)
         dedupe_root = st.checkbox("Ek root domain ko sirf ek dafa scan karo", value=True)
 
+        time_col1, time_col2 = st.columns(2)
+        with time_col1:
+            worker_time_value = st.number_input(
+                "Minimum worker time per website",
+                min_value=15, max_value=3600, value=60, step=15,
+                key="email_worker_time_value",
+                help="Har website par worker kam az kam itna waqt rahega. Relevant pages ki scanning is se zyada waqt bhi le sakti hai.",
+            )
+        with time_col2:
+            worker_time_unit = st.selectbox(
+                "Worker time unit", ["Seconds", "Minutes"], index=0,
+                key="email_worker_time_unit",
+            )
+        worker_time_seconds = int(worker_time_value) * (60 if worker_time_unit == "Minutes" else 1)
+
         # Optional proxy is applied only while Email Extraction is running.
         proxy_input = st.text_input(
             "Optional Proxy (blank = direct connection)",
@@ -4077,6 +4098,7 @@ elif page == "📧 Email Extraction":
                         site, delay=email_delay, use_browser=use_browser,
                         max_pages=int(max_pages_site), use_contact_pages=scan_contacts,
                         proxy_url=proxy_url, progress_cb=_progress,
+                        min_site_seconds=worker_time_seconds,
                     )
                     rec = v21_build_record(site, scan, backlink_map.get(site))
                     with worker_lock:
