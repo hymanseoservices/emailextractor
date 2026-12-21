@@ -3071,6 +3071,7 @@ def v22_scan_site(website, delay=1.0, use_browser=False, max_pages=25,
         say("queue", {"pending": len(ordered), "completed": 1, "current_url": home_ref})
 
         max_workers = 1 if use_browser else max(1, min(V22_PAGE_WORKERS, len(ordered) or 1))
+        print(f"🚀 [{host}] Starting {len(ordered)} pages with {max_workers} PARALLEL workers")
         with ThreadPoolExecutor(max_workers=max_workers) as pool:
             futures = {}
             for url, kind in ordered:
