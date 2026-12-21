@@ -3140,9 +3140,11 @@ def v21_scan_site(website, delay=1.0, use_browser=False, max_pages=25,
         use_contact_pages=use_contact_pages, proxy_url=proxy_url,
         progress_cb=progress_cb, cancel_event=cancel_event,
     )
+    if scan.get("errors"):
+        scan["errors"] = [e for e in scan["errors"] if "http 404" not in str(e).lower()]
+                          
     scan["scan_seconds"] = round(time.monotonic() - started, 2)
     return scan
-
 
 def v21_build_record(website, scan, extra=None):
     site_root = scan.get("root_domain") or get_root_domain(website)
