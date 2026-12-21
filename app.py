@@ -2677,8 +2677,8 @@ V22_KIND_PRIORITY = {
     "Advertiser Information": 7, "Business Inquiries": 8, "Editorial": 9,
 }
 V22_KIND_PATTERNS = [
-    ("Contact Us", r"contact(?:\\s*us)?|contactus|get-in-touch|get in touch|reach-us|reach us|contact button"),
-    ("Terms of Service", r"terms(?: of use| of service)?|conditions|\\btos\\b|legal|impressum|imprint|disclaimer"),
+    ("Contact Us", r"contact(?:\s*us)?|contactus|get-in-touch|get in touch|reach-us|reach us|contact button"),
+    ("Terms of Service", r"terms(?: of use| of service)?|conditions|\btos\b|legal|impressum|imprint|disclaimer"),
     ("Privacy Policy", r"privacy(?: policy| notice)?|gdpr|data protection"),
     ("Advertiser Information", r"advertiser information|advertising information|media kit|media-kit"),
     ("Business Inquiries", r"business inquiries|business enquiry|business inquiry|business contact|partnership inquiry"),
