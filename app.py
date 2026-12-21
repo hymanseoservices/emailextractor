@@ -4311,7 +4311,7 @@ elif page == "🧰 Email Filters":
                 return []
             # Extraction reports use comma-separated cells; tolerate semicolon/newline exports too.
             parts = re.split(r"[,;\n]+", text)
-            return list(dict.fromkeys(x.strip().lower() for x in parts if "@" in x and x.strip()))
+            return list(dict.fromkeys(x.strip().lower() for x in parts if "@" in x and x.strip() and not v23_is_restricted_email(x.strip().lower())))
 
         def _email_filter_category(email_address, site_root):
             try:
