@@ -2322,7 +2322,7 @@ _v21_reg("Marketing", ["marketing", "mktg", "ads", "advertising", "advertise", "
                        "submissions"])
 _v21_reg("Support", ["support", "help", "helpdesk", "customercare", "customerservice", "care", "service"])
 
-V21_CAT_RANK = {"Info": 0, "Admin": 1, "Sales": 2, "Names": 3, "Marketing": 4, "Other": 5, "Support": 6}
+V21_CAT_RANK = {"Admin": 0, "Info": 1, "Sales": 2, "Marketing": 3, "Names": 4, "Other": 5, "Support": 6}
 
 V21_BLOCKED_LOCAL = {
     "noreply", "no-reply", "donotreply", "do-not-reply", "mailer-daemon", "postmaster", "bounce",
@@ -2672,14 +2672,23 @@ V22_CORE_KINDS = [
     "Advertise / Partner",
 ]
 V22_KIND_PRIORITY = {
-    "Contact Us": 0, "Terms of Service": 1, "Privacy Policy": 2,
-    "About": 3, "Advertise / Partner": 4, "Our Team": 5, "Careers": 6,
-    "Advertiser Information": 7, "Business Inquiries": 8, "Editorial": 9,
+    "Contact Us": 0, "About": 1, "Terms of Service": 2, "Privacy Policy": 3,
+    "Business Inquiries": 4, "Editorial": 5, "Advertise / Partner": 6,
+    "Our Team": 7, "Careers": 8, "Support": 9, "Advertiser Information": 10,
+}
+V22_FALLBACK_PATHS = {
+    "Contact Us": ("/contact", "/contact-us", "/contactus", "/get-in-touch"),
+    "About": ("/about", "/about-us", "/aboutus", "/our-story"),
+    "Terms of Service": ("/terms", "/terms-of-service", "/terms-and-conditions", "/terms-of-use"),
+    "Privacy Policy": ("/privacy", "/privacy-policy", "/privacy-notice"),
+    "Support": ("/support", "/help", "/help-center"),
 }
 V22_KIND_PATTERNS = [
     ("Contact Us", r"contact(?:\s*us)?|contactus|get-in-touch|get in touch|reach-us|reach us|contact button"),
     ("Terms of Service", r"terms(?: of use| of service)?|conditions|\btos\b|legal|impressum|imprint|disclaimer"),
     ("Privacy Policy", r"privacy(?: policy| notice)?|gdpr|data protection"),
+    ("About", r"about(?: us)?|who we are|our story|company profile|our company"),
+    ("Support", r"support|help(?: desk)?|customer service"),
     ("Advertiser Information", r"advertiser information|advertising information|media kit|media-kit"),
     ("Business Inquiries", r"business inquiries|business enquiry|business inquiry|business contact|partnership inquiry"),
     ("Advertise / Partner", r"advertis|write-for-us|write for us|guest post|guest-post|partner|contribute|sponsor"),
@@ -2943,6 +2952,16 @@ def v22_scan_site(website, delay=1.0, use_browser=False, max_pages=25,
                 discovered.setdefault(sitemap_url, kind)
     except Exception as sitemap_exc:
         scan["errors"].append(f"Sitemap discovery: {str(sitemap_exc)[:140]}")
+
+    discovered_kinds = set(discovered.values())
+    for fallback_kind, fallback_paths in V22_FALLBACK_PATHS.items():
+        if fallback_kind in discovered_kinds:
+            continue
+        for fallback_path in fallback_paths:
+            fallback_url = normalize_url(root.rstrip("/") + fallback_path)
+            if fallback_url and fallback_url not in visited:
+                discovered.setdefault(fallback_url, fallback_kind)
+                break
 
     ordered = sorted(discovered.items(), key=lambda item: (V22_KIND_PRIORITY.get(item[1], 99), item[0]))
     ordered = ordered[:max(0, int(max_pages) - len(visited))]
@@ -4281,7 +4300,7 @@ elif page == "🧰 Email Filters":
     else:
         # Keep the category order stable. Marketing is intentionally included in
         # the same selectable/high-priority flow as the other outreach roles.
-        category_order = ["Info", "Admin", "Sales", "Marketing", "Names", "Support", "Other"]
+        category_order = ["Admin", "Info", "Sales", "Marketing", "Names", "Support", "Other"]
         category_priority = {cat: i for i, cat in enumerate(category_order)}
 
         def _split_emails(value):
