@@ -2286,8 +2286,8 @@ V21_KIND_PRIORITY = {
     "About": 3, "Support": 4, "Advertise / Partner": 5, "Other": 9,
 }
 V21_KIND_PATTERNS = [
-    ("Contact Us", r"contact|get-in-touch|get in touch|reach-us|reach us"),
-    ("Terms of Service", r"terms|conditions|\btos\b|legal|impressum|imprint|disclaimer"),
+    ("Contact Us", r"contact(?:\s*us)?|contactus|get-in-touch|get in touch|reach-us|reach us|contact button"),
+    ("Terms of Service", r"terms(?: of use| of service)?|conditions|\btos\b|legal|impressum|imprint|disclaimer"),
     ("Privacy Policy", r"privacy|gdpr|cookie"),
     ("About", r"about|who-we-are|who we are|our-story|our story|our-team|\bteam\b|company"),
     ("Support", r"support|help"),
@@ -3158,7 +3158,7 @@ def _extract_socials(soup):
     for script in soup.find_all("script"):
         raw = script.string or script.get_text("")
         if raw and len(raw) < 500000:
-            candidates.extend(re.findall(r"https?://[^\\s\"'<>\\]+", raw))
+            candidates.extend(re.findall(r"https?://[^\s"'<>\\]+", raw))
     for value in candidates:
         value = unescape(value).strip().rstrip("),.;]")
         try:
