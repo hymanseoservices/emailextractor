@@ -2677,9 +2677,9 @@ V22_KIND_PRIORITY = {
     "Advertiser Information": 7, "Business Inquiries": 8, "Editorial": 9,
 }
 V22_KIND_PATTERNS = [
-    ("Contact Us", r"contact|get-in-touch|get in touch|reach-us|reach us"),
-    ("Terms of Service", r"terms|conditions|\btos\b|legal|impressum|imprint|disclaimer"),
-    ("Privacy Policy", r"privacy|gdpr"),
+    ("Contact Us", r"contact(?:\\s*us)?|contactus|get-in-touch|get in touch|reach-us|reach us|contact button"),
+    ("Terms of Service", r"terms(?: of use| of service)?|conditions|\\btos\\b|legal|impressum|imprint|disclaimer"),
+    ("Privacy Policy", r"privacy(?: policy| notice)?|gdpr|data protection"),
     ("Advertiser Information", r"advertiser information|advertising information|media kit|media-kit"),
     ("Business Inquiries", r"business inquiries|business enquiry|business inquiry|business contact|partnership inquiry"),
     ("Advertise / Partner", r"advertis|write-for-us|write for us|guest post|guest-post|partner|contribute|sponsor"),
@@ -2689,9 +2689,38 @@ V22_KIND_PATTERNS = [
 ]
 V22_SKIP_WORDS = (
     "login", "log-in", "register", "sign-up", "signup", "cart", "checkout",
-    "search", "our-services", "services", "media", "press",
-    "support", "help", "helpdesk", "pagination",
+    "search", "our-services", "services", "pagination",
 )
+
+V23_GOV_LABELS = {"gov", "govt", "gouv", "gc"}
+V23_EDU_LABELS = {"edu", "ac"}
+V23_MIN_SITE_SECONDS = 12.0
+
+def v23_restricted_domain(domain):
+    host = str(domain or "").strip().lower().split("@")[-1].strip(".")
+    if not host:
+        return ""
+    try:
+        host = get_host("https://" + host) or host
+    except Exception:
+        pass
+    labels = [part for part in host.split(".") if part]
+    if len(labels) >= 2:
+        if labels[-2] in V23_GOV_LABELS:
+            return "Government"
+        if labels[-2] in V23_EDU_LABELS:
+            return "Education"
+    if labels and labels[-1] == "gov":
+        return "Government"
+    if labels and labels[-1] == "edu":
+        return "Education"
+    return ""
+
+def v23_is_restricted_email(email):
+    try:
+        return bool(v23_restricted_domain(str(email).rsplit("@", 1)[1]))
+    except Exception:
+        return False
 
 def v22_kind(text):
     value = (text or "").lower()
@@ -2864,6 +2893,8 @@ def v22_scan_site(website, delay=1.0, use_browser=False, max_pages=25,
         found = v21_extract(soup, str(soup)[:800000])
         new_count = 0
         for email, method in found.items():
+            if v23_is_restricted_email(email):
+                continue
             if email not in scan["emails"]:
                 scan["emails"][email] = {"page": page_url, "kind": kind, "method": method}
                 new_count += 1
@@ -2903,8 +2934,15 @@ def v22_scan_site(website, delay=1.0, use_browser=False, max_pages=25,
         label = clean_text(anchor.get_text(" ", strip=True)) + " " + clean_text(anchor.get("aria-label", ""))
         add_candidate(urljoin(final_url or norm, anchor["href"]), label)
 
-    # V23: only actual same-domain links found in homepage anchors are eligible.
-    # No guessed fallback URLs and no sitemap-derived URLs are added.
+    # Add recognized Contact/About/Terms/Privacy and outreach pages found in
+    # robots.txt declarations and nested sitemap indexes.
+    try:
+        for sitemap_url in _v22_sitemap_candidates(root, delay, proxy_url, use_browser):
+            kind = v22_kind(urlparse(sitemap_url).path)
+            if kind != "Other" and sitemap_url not in visited:
+                discovered.setdefault(sitemap_url, kind)
+    except Exception as sitemap_exc:
+        scan["errors"].append(f"Sitemap discovery: {str(sitemap_exc)[:140]}")
 
     ordered = sorted(discovered.items(), key=lambda item: (V22_KIND_PRIORITY.get(item[1], 99), item[0]))
     ordered = ordered[:max(0, int(max_pages) - len(visited))]
@@ -2958,11 +2996,28 @@ def v22_scan_site(website, delay=1.0, use_browser=False, max_pages=25,
 def v21_scan_site(website, delay=1.0, use_browser=False, max_pages=25,
                   use_contact_pages=True, proxy_url="", progress_cb=None,
                   cancel_event=None):
-    return v22_scan_site(
+    started = time.monotonic()
+    norm = ensure_url(website)
+    host = get_host(norm) if norm else ""
+    restricted = v23_restricted_domain(host)
+    if restricted:
+        return {
+            "emails": {}, "pages": [], "page_log": [f"Website | {norm} | SKIPPED ({restricted})"],
+            "errors": [f"{restricted} website excluded by filter"], "title": "",
+            "is_live": False, "socials": set(), "phones": set(), "is_vendor": False,
+            "vendor_reason": "", "kinds": set(), "root_domain": get_root_domain(norm),
+            "skip_reason": f"{restricted} website excluded by filter",
+        }
+    scan = v22_scan_site(
         website, delay=delay, use_browser=use_browser, max_pages=max_pages,
         use_contact_pages=use_contact_pages, proxy_url=proxy_url,
         progress_cb=progress_cb, cancel_event=cancel_event,
     )
+    remaining = V23_MIN_SITE_SECONDS - (time.monotonic() - started)
+    if remaining > 0 and not (cancel_event and cancel_event.is_set()):
+        time.sleep(remaining)
+    scan["scan_seconds"] = round(time.monotonic() - started, 2)
+    return scan
 
 
 def v21_build_record(website, scan, extra=None):
@@ -2972,6 +3027,8 @@ def v21_build_record(website, scan, extra=None):
 
     rows = []
     for em, meta in scan["emails"].items():
+        if v23_is_restricted_email(em):
+            continue
         if not v21_domain_deliverable(em.split("@", 1)[1]):
             continue
         cat, group = v21_classify(em, site_root)
@@ -3012,7 +3069,9 @@ def v21_build_record(website, scan, extra=None):
     else:
         quality = "—"
 
-    if not is_live:
+    if scan.get("skip_reason"):
+        status_label = "Excluded"
+    elif not is_live:
         status_label = "Dead Site"
     elif rows:
         status_label = "Found (Vendor Site)" if is_vendor else "Found"
@@ -3023,7 +3082,9 @@ def v21_build_record(website, scan, extra=None):
     rec = {
         "Website": website,
         "Root Domain": site_root,
-        "Site Status": "Live" if is_live else "Dead",
+        "Site Status": "Excluded" if scan.get("skip_reason") else ("Live" if is_live else "Dead"),
+        "Exclusion Reason": scan.get("skip_reason", ""),
+        "Scan Seconds": scan.get("scan_seconds", 0),
         "Site Type": "Vendor / Guest-Post Site" if is_vendor else "Genuine Site",
         "Quality": quality,
         "Status": status_label,
@@ -3086,12 +3147,29 @@ def decode_cfemail(encoded):
 
 def _extract_socials(soup):
     socials = set()
-    for a in soup.find_all("a", href=True):
-        h = a["href"]
-        host = get_host(h) if h.startswith("http") else ""
-        if host and any(host == d or host.endswith("." + d) for d in SOCIAL_DOMAINS):
-            if not any(s in h.lower() for s in SHARE_URL_PATTERNS):
-                socials.add(h.split("?")[0])
+    if soup is None:
+        return socials
+    candidates = []
+    for tag in soup.find_all(True):
+        for attr in ("href", "content", "data-href", "data-url", "data-link"):
+            value = tag.get(attr)
+            if isinstance(value, str) and value.strip():
+                candidates.append(value.strip())
+    for script in soup.find_all("script"):
+        raw = script.string or script.get_text("")
+        if raw and len(raw) < 500000:
+            candidates.extend(re.findall(r"https?://[^\\s\"'<>\\]+", raw))
+    for value in candidates:
+        value = unescape(value).strip().rstrip("),.;]")
+        try:
+            parsed = urlparse(value)
+            host = (parsed.hostname or "").lower().removeprefix("www.")
+            if parsed.scheme in ("http", "https") and host:
+                if any(host == d or host.endswith("." + d) for d in SOCIAL_DOMAINS):
+                    if not any(marker in value.lower() for marker in SHARE_URL_PATTERNS):
+                        socials.add(value.split("#", 1)[0].split("?", 1)[0])
+        except Exception:
+            continue
     return socials
 
 def _extract_phones(soup):
