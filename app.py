@@ -3102,7 +3102,7 @@ def v22_scan_site(website, delay=1.0, use_browser=False, max_pages=25,
         scan["errors"].append("Skipped by user; partial results preserved")
     return scan
 
-# V22 keeps the public scanner name used by the existing UI and other tools.
+# V23.2: Normal scan first -> Auto Proxy Retry (40s) if no emails or blocked/HTTP error.
 def v21_scan_site(website, delay=1.0, use_browser=False, max_pages=25,
                   use_contact_pages=True, proxy_url="", progress_cb=None,
                   cancel_event=None, min_site_seconds=15.0):
@@ -3118,20 +3118,60 @@ def v21_scan_site(website, delay=1.0, use_browser=False, max_pages=25,
             "vendor_reason": "", "kinds": set(), "root_domain": get_root_domain(norm),
             "skip_reason": f"{restricted} website excluded by filter",
         }
+
+    # --- PASS 1: Normal Direct Scan (bina proxy ke) ---
     scan = v22_scan_site(
         website, delay=delay, use_browser=use_browser, max_pages=max_pages,
-        use_contact_pages=use_contact_pages, proxy_url=proxy_url,
+        use_contact_pages=use_contact_pages, proxy_url="",
         progress_cb=progress_cb, cancel_event=cancel_event,
     )
-    # User-configured minimum time per website. This is a minimum, not a
-    # hard timeout: all queued pages are allowed to finish before the next site.
-    try:
-        minimum_time = max(0.0, min(float(min_site_seconds), 3600.0))
-    except (TypeError, ValueError):
-        minimum_time = V23_MIN_SITE_SECONDS
-    remaining = minimum_time - (time.monotonic() - started)
-    if remaining > 0 and not (cancel_event and cancel_event.is_set()):
-        time.sleep(remaining)
+
+    # Check: Kya koi email nahi mili, ya site block / HTTP error hui?
+    needs_proxy_retry = (
+        bool(proxy_url)
+        and not (cancel_event and cancel_event.is_set())
+        and (
+            len(scan.get("emails", {})) == 0
+            or not scan.get("is_live", False)
+            or any(
+                k in " ".join(scan.get("errors", [])).lower()
+                for k in ("http 403", "http 429", "http 503", "challenge", "cloudflare", "blocked")
+            )
+        )
+    )
+
+    # --- PASS 2: Auto Proxy Retry (30-50s window, default 40s) ---
+    if needs_proxy_retry:
+        retry_started = time.monotonic()
+        retry_min_seconds = 40.0  # 30 se 50 sec ke darmiyan
+        retry_scan = v22_scan_site(
+            website, delay=max(delay, 1.5), use_browser=use_browser, max_pages=max_pages,
+            use_contact_pages=use_contact_pages, proxy_url=proxy_url,
+            progress_cb=progress_cb, cancel_event=cancel_event,
+        )
+        # Agar retry ne behtar result diya (emails milin ya site live hui), to use rakho
+        if len(retry_scan.get("emails", {})) > len(scan.get("emails", {})) or (
+            retry_scan.get("is_live") and not scan.get("is_live")
+        ):
+            scan = retry_scan
+            scan.setdefault("page_log", []).append("AUTO-RETRY | Proxy Enabled (40s window) | USED")
+        else:
+            scan.setdefault("page_log", []).append("AUTO-RETRY | Proxy Enabled (40s window) | No extra emails")
+
+        # Proxy retry ka 40s minimum window maintain karein
+        retry_remaining = retry_min_seconds - (time.monotonic() - retry_started)
+        if retry_remaining > 0 and not (cancel_event and cancel_event.is_set()):
+            time.sleep(retry_remaining)
+    else:
+        # Normal minimum time per website
+        try:
+            minimum_time = max(0.0, min(float(min_site_seconds), 3600.0))
+        except (TypeError, ValueError):
+            minimum_time = V23_MIN_SITE_SECONDS
+        remaining = minimum_time - (time.monotonic() - started)
+        if remaining > 0 and not (cancel_event and cancel_event.is_set()):
+            time.sleep(remaining)
+
     scan["scan_seconds"] = round(time.monotonic() - started, 2)
     return scan
 
