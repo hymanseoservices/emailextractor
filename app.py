@@ -3451,6 +3451,325 @@ def init_history_db():
         )""")
         conn.commit()
 
+
+
+# =========================================================
+# 16B. MASTER SQLITE DATABASE, BLACKLIST, DEAD-SITES & GOOGLE SHEETS SYNC (V24)
+# =========================================================
+SHEETS_CONFIG_FILE = os.path.join(BASE_DIR, "google_sheets_config.json")
+DEAD_QUEUE_FILE = os.path.join(BASE_DIR, "dead_sites_queue.json")
+
+DEFAULT_BLACKLIST_DOMAINS = [
+    "facebook.com", "instagram.com", "twitter.com", "x.com", "linkedin.com",
+    "youtube.com", "pinterest.com", "tiktok.com", "reddit.com", "wikipedia.org",
+    "amazon.com", "google.com", "apple.com", "microsoft.com", "github.com",
+    "sentry.io", "wixpress.com", "cloudflare.com", "godaddy.com", "schema.org",
+    "w3.org", "wordpress.org", "gravatar.com", "doubleclick.net",
+]
+
+HIGH_PRIORITY_KEYWORDS = [
+    "contact", "write-for-us", "write for us", "guest-post", "guest post",
+    "advertise", "partner", "sponsor", "editorial", "submit", "business", "about",
+]
+
+def load_sheets_config() -> dict:
+    default_cfg = {
+        "enabled": False,
+        "sheet_id": "",
+        "api_key": "",
+        "service_account_json": "",
+        "tab_emails": "Email_Extraction",
+        "tab_dead_recheck": "Dead_Sites_Recheck",
+        "tab_backlinks": "Backlinks",
+    }
+    try:
+        if os.path.exists(SHEETS_CONFIG_FILE):
+            with open(SHEETS_CONFIG_FILE, "r", encoding="utf-8") as f:
+                default_cfg.update(json.load(f))
+    except Exception:
+        pass
+    return default_cfg
+
+def save_sheets_config(cfg: dict):
+    with open(SHEETS_CONFIG_FILE, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, indent=2)
+
+def init_master_db():
+    with sqlite3.connect(HISTORY_DB) as conn:
+        conn.execute("""CREATE TABLE IF NOT EXISTS email_results (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            url TEXT UNIQUE NOT NULL,
+            root_domain TEXT,
+            site_status TEXT,
+            site_type TEXT,
+            quality TEXT,
+            status TEXT,
+            best_email TEXT,
+            best_email_group TEXT,
+            same_domain_emails TEXT,
+            gmail_emails TEXT,
+            other_domain_emails TEXT,
+            email_count INTEGER DEFAULT 0,
+            pages_scanned INTEGER DEFAULT 0,
+            pages_covered TEXT,
+            source_type TEXT DEFAULT 'normal',
+            raw_json TEXT DEFAULT '{}',
+            scanned_at TEXT NOT NULL
+        )""")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_email_results_url ON email_results(url)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_email_results_domain ON email_results(root_domain)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_email_results_status ON email_results(site_status)")
+
+        conn.execute("""CREATE TABLE IF NOT EXISTS backlink_results (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            backlink_url TEXT NOT NULL,
+            root_domain TEXT,
+            anchor_text TEXT,
+            source_article_url TEXT,
+            link_type TEXT,
+            target_domain TEXT,
+            article_title TEXT,
+            context TEXT,
+            scanned_at TEXT NOT NULL,
+            UNIQUE(backlink_url, source_article_url, anchor_text)
+        )""")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_backlink_root ON backlink_results(root_domain)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_backlink_url ON backlink_results(backlink_url)")
+
+        conn.execute("""CREATE TABLE IF NOT EXISTS dead_sites_queue (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            url TEXT UNIQUE NOT NULL,
+            root_domain TEXT,
+            last_error TEXT,
+            recheck_status TEXT DEFAULT 'Pending',
+            attempts INTEGER DEFAULT 0,
+            best_email TEXT DEFAULT '',
+            updated_at TEXT NOT NULL
+        )""")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_dead_queue_status ON dead_sites_queue(recheck_status)")
+
+        conn.execute("""CREATE TABLE IF NOT EXISTS blacklisted_domains (
+            domain TEXT PRIMARY KEY,
+            reason TEXT DEFAULT 'User Blacklist',
+            added_at TEXT NOT NULL
+        )""")
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        for d in DEFAULT_BLACKLIST_DOMAINS:
+            conn.execute(
+                "INSERT OR IGNORE INTO blacklisted_domains(domain, reason, added_at) VALUES(?,?,?)",
+                (d, "Default Junk/Social", now),
+            )
+        conn.commit()
+
+init_master_db()
+
+def get_blacklisted_domains() -> set:
+    try:
+        with sqlite3.connect(HISTORY_DB) as conn:
+            rows = conn.execute("SELECT domain FROM blacklisted_domains").fetchall()
+        return {str(r[0]).strip().lower() for r in rows if r[0]}
+    except Exception:
+        return set(DEFAULT_BLACKLIST_DOMAINS)
+
+def add_blacklisted_domain(domain: str, reason: str = "User Blacklist"):
+    dom = get_root_domain(domain) or str(domain or "").strip().lower()
+    if not dom:
+        return
+    with sqlite3.connect(HISTORY_DB) as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO blacklisted_domains(domain, reason, added_at) VALUES(?,?,?)",
+            (dom, reason, datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
+        )
+        conn.commit()
+
+def remove_blacklisted_domain(domain: str):
+    dom = str(domain or "").strip().lower()
+    with sqlite3.connect(HISTORY_DB) as conn:
+        conn.execute("DELETE FROM blacklisted_domains WHERE domain = ?", (dom,))
+        conn.commit()
+
+def is_blacklisted_url(url: str, blacklist: set = None) -> bool:
+    bl = blacklist if blacklist is not None else get_blacklisted_domains()
+    rd = get_root_domain(url)
+    host = get_host(url)
+    return bool((rd and rd in bl) or (host and host in bl))
+
+def save_email_records_to_db(records: list, source_type: str = "normal"):
+    if not records:
+        return 0
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    saved = 0
+    with sqlite3.connect(HISTORY_DB) as conn:
+        for r in records:
+            url = str(r.get("Website") or r.get("url") or "").strip()
+            if not url:
+                continue
+            rd = str(r.get("Root Domain") or get_root_domain(url))
+            site_status = str(r.get("Site Status") or "")
+            conn.execute(
+                """INSERT INTO email_results(
+                    url, root_domain, site_status, site_type, quality, status,
+                    best_email, best_email_group, same_domain_emails, gmail_emails,
+                    other_domain_emails, email_count, pages_scanned, pages_covered,
+                    source_type, raw_json, scanned_at
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                ON CONFLICT(url) DO UPDATE SET
+                    root_domain=excluded.root_domain,
+                    site_status=excluded.site_status,
+                    site_type=excluded.site_type,
+                    quality=excluded.quality,
+                    status=excluded.status,
+                    best_email=excluded.best_email,
+                    best_email_group=excluded.best_email_group,
+                    same_domain_emails=excluded.same_domain_emails,
+                    gmail_emails=excluded.gmail_emails,
+                    other_domain_emails=excluded.other_domain_emails,
+                    email_count=excluded.email_count,
+                    pages_scanned=excluded.pages_scanned,
+                    pages_covered=excluded.pages_covered,
+                    source_type=excluded.source_type,
+                    raw_json=excluded.raw_json,
+                    scanned_at=excluded.scanned_at""",
+                (
+                    url, rd, site_status, str(r.get("Site Type") or ""),
+                    str(r.get("Quality") or ""), str(r.get("Status") or ""),
+                    str(r.get("Best Email") or ""), str(r.get("Best Email Group") or ""),
+                    str(r.get("Same Domain Emails (All)") or ""),
+                    str(r.get("Gmail / Free Mail Emails") or ""),
+                    str(r.get("Other Domain Emails") or ""),
+                    int(r.get("Email Count") or 0),
+                    int(r.get("Pages Scanned") or 0),
+                    str(r.get("Pages Covered") or ""),
+                    source_type,
+                    json.dumps(r, ensure_ascii=False, default=str),
+                    str(r.get("Scanned At") or now),
+                ),
+            )
+            if site_status.lower() == "dead":
+                conn.execute(
+                    """INSERT INTO dead_sites_queue(url, root_domain, last_error, recheck_status, attempts, updated_at)
+                       VALUES(?,?,?, 'Pending', 0, ?)
+                       ON CONFLICT(url) DO UPDATE SET
+                         last_error=excluded.last_error,
+                         recheck_status='Pending',
+                         updated_at=excluded.updated_at""",
+                    (url, rd, str(r.get("Errors") or "Dead Site")[:300], now),
+                )
+            elif source_type == "dead_recheck":
+                conn.execute(
+                    """UPDATE dead_sites_queue
+                       SET recheck_status=?, attempts=attempts+1, best_email=?, updated_at=?
+                       WHERE url=?""",
+                    (f"Rechecked ({site_status})", str(r.get("Best Email") or ""), now, url),
+                )
+            saved += 1
+        conn.commit()
+    try:
+        export_dead_queue_json()
+    except Exception:
+        pass
+    return saved
+
+def save_backlinks_to_db(records: list):
+    if not records:
+        return 0
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    saved = 0
+    with sqlite3.connect(HISTORY_DB) as conn:
+        for r in records:
+            b_url = str(r.get("Backlink URL") or "").strip()
+            if not b_url:
+                continue
+            conn.execute(
+                """INSERT OR IGNORE INTO backlink_results(
+                    backlink_url, root_domain, anchor_text, source_article_url,
+                    link_type, target_domain, article_title, context, scanned_at
+                ) VALUES(?,?,?,?,?,?,?,?,?)""",
+                (
+                    b_url, str(r.get("Root Domain") or get_root_domain(b_url)),
+                    str(r.get("Anchor Text") or ""), str(r.get("Source Article URL") or ""),
+                    str(r.get("Type") or ""), str(r.get("Target Domain") or ""),
+                    str(r.get("Article Title") or ""), str(r.get("Context") or ""),
+                    now,
+                ),
+            )
+            saved += 1
+        conn.commit()
+    return saved
+
+def export_dead_queue_json():
+    with sqlite3.connect(HISTORY_DB) as conn:
+        rows = conn.execute(
+            "SELECT url, root_domain, last_error, recheck_status, attempts, best_email, updated_at "
+            "FROM dead_sites_queue ORDER BY id DESC"
+        ).fetchall()
+    data = [
+        {"url": r[0], "root_domain": r[1], "last_error": r[2],
+         "recheck_status": r[3], "attempts": r[4], "best_email": r[5], "updated_at": r[6]}
+        for r in rows
+    ]
+    with open(DEAD_QUEUE_FILE, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2, ensure_ascii=False)
+    return data
+
+def lookup_url_in_db(query_url: str):
+    q = str(query_url or "").strip().lower()
+    if not q:
+        return pd.DataFrame(), pd.DataFrame()
+    with sqlite3.connect(HISTORY_DB) as conn:
+        email_df = pd.read_sql_query(
+            "SELECT url AS Website, root_domain AS 'Root Domain', site_status AS 'Site Status', "
+            "site_type AS 'Site Type', quality AS Quality, status AS Status, "
+            "best_email AS 'Best Email', same_domain_emails AS 'Same Domain Emails', "
+            "gmail_emails AS 'Gmail / Free Mail', other_domain_emails AS 'Other Domain Emails', "
+            "email_count AS 'Email Count', source_type AS Source, scanned_at AS 'Scanned At' "
+            "FROM email_results WHERE LOWER(url) LIKE ? OR LOWER(root_domain) LIKE ? ORDER BY id DESC",
+            conn, params=(f"%{q}%", f"%{q}%"),
+        )
+        bl_df = pd.read_sql_query(
+            "SELECT backlink_url AS 'Backlink URL', root_domain AS 'Root Domain', "
+            "anchor_text AS 'Anchor Text', source_article_url AS 'Source Article URL', "
+            "link_type AS Type, scanned_at AS 'Scanned At' "
+            "FROM backlink_results WHERE LOWER(backlink_url) LIKE ? OR LOWER(root_domain) LIKE ? ORDER BY id DESC",
+            conn, params=(f"%{q}%", f"%{q}%"),
+        )
+    return email_df, bl_df
+
+def sync_dataframe_to_google_sheets(df: pd.DataFrame, tab_name: str, cfg: dict = None) -> tuple[bool, str]:
+    """Append DataFrame rows to Google Sheets using Service Account JSON (gspread) if configured."""
+    if df is None or df.empty:
+        return False, "No rows to sync."
+    c = cfg or load_sheets_config()
+    if not c.get("enabled"):
+        return False, "Google Sheets sync is disabled in Settings."
+    sheet_id = str(c.get("sheet_id") or "").strip()
+    if not sheet_id:
+        return False, "Google Sheet ID is missing in Settings."
+    sa_raw = str(c.get("service_account_json") or "").strip()
+    if not sa_raw:
+        return False, "Service Account JSON is required for writing to Google Sheets (API Key alone is read-only)."
+    try:
+        import gspread
+        creds_dict = json.loads(sa_raw) if sa_raw.startswith("{") else None
+        if creds_dict is not None:
+            gc = gspread.service_account_from_dict(creds_dict)
+        else:
+            gc = gspread.service_account(filename=sa_raw)
+        sh = gc.open_by_key(sheet_id)
+        try:
+            ws = sh.worksheet(tab_name)
+        except Exception:
+            ws = sh.add_worksheet(title=tab_name, rows=1000, cols=max(20, len(df.columns) + 2))
+        existing = ws.get_all_values()
+        safe_df = df.fillna("").astype(str)
+        if not existing:
+            ws.append_row(list(safe_df.columns))
+        ws.append_rows(safe_df.values.tolist(), value_input_option="USER_ENTERED")
+        return True, f"Synced {len(safe_df)} row(s) to tab '{tab_name}'."
+    except Exception as exc:
+        return False, f"Sheets sync failed: {str(exc)[:220]}"
+
+
 def load_persistent_history(limit=1000):
     try:
         with sqlite3.connect(HISTORY_DB) as conn:
@@ -3522,6 +3841,7 @@ with st.sidebar:
         ("🧰 Email Filters", "🧰  Email Filters"),
         ("📊 Reports Center", "📊  Reports Center"),
         ("🕒 Scan History", "🕒  Scan History"),
+        ("🗄️ Database & Sync", "🗄️  Database & Sync"),
         ("⚙️ Settings", "⚙️  Settings"),
     ]
     for page_key, btn_label in nav_items:
@@ -3702,6 +4022,13 @@ if page == "🔗 Backlink Finder":
                             status_box.write(msg)
                     st.session_state.article_df = pd.DataFrame({"Article URL": chosen})
                     st.session_state.backlink_df = pd.DataFrame(backlink_rows, columns=BACKLINK_COLUMNS)
+                    try:
+                        _saved_bl = save_backlinks_to_db(backlink_rows)
+                        _scfg = load_sheets_config()
+                        if _scfg.get("enabled") and not st.session_state.backlink_df.empty:
+                            sync_dataframe_to_google_sheets(st.session_state.backlink_df, _scfg.get("tab_backlinks", "Backlinks"), _scfg)
+                    except Exception:
+                        pass
                     st.session_state.backlink_verification_df = None
                     st.session_state.backlink_errors = error_rows
                     status_box.update(label=f"Extraction Complete: {len(backlink_rows)} backlinks found.", state="complete", expanded=False)
@@ -4245,6 +4572,17 @@ elif page == "📧 Email Extraction":
                 }
                 result_df = result_df.sort_values("Quality", key=lambda s: s.map(quality_order)).reset_index(drop=True)
                 st.session_state.email_df = result_df
+                try:
+                    save_email_records_to_db(records, source_type="normal")
+                    _scfg = load_sheets_config()
+                    if _scfg.get("enabled") and not result_df.empty:
+                        _ok_s, _msg_s = sync_dataframe_to_google_sheets(result_df, _scfg.get("tab_emails", "Email_Extraction"), _scfg)
+                        if _ok_s:
+                            st.info(f"☁️ Google Sheets: {_msg_s}")
+                        else:
+                            st.caption(f"ℹ️ Google Sheets: {_msg_s}")
+                except Exception:
+                    pass
                 total_emails_found = int(result_df["Email Count"].sum()) if not result_df.empty else 0
                 record_scan_history("Email Extraction", f"{len(records)} websites", total_emails_found, len(records))
                 st.success(f"Completed {len(records)} websites in {round(time.time() - t0, 1)}s — {total_emails_found} emails found.")
@@ -5338,6 +5676,136 @@ elif page == "🕒 Scan History":
                     conn.execute("DELETE FROM scan_history")
                     conn.commit()
                 st.rerun()
+
+# =========================================================
+# 21B. PAGE: DATABASE, URL LOOKUP, BLACKLIST & DEAD SITES RE-CHECK
+# =========================================================
+elif page == "🗄️ Database & Sync":
+    st.markdown(
+        """
+        <div class="page-header-wrap">
+            <div class="eyebrow">PERSISTENT SQLITE • URL INDEX • DEAD-SITE QUEUE • SHEETS</div>
+            <h2 class="page-main-title">🗄️ Master Database, Blacklist &amp; Dead Sites Re-Check</h2>
+            <p class="page-sub-desc">Permanent SQLite backup: page refresh ya internet band hone par bhi data mehfooz rehta hai. Kisi bhi URL se uski email/scan status foran dhoondein.</p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    tab_lookup, tab_dead, tab_bl, tab_sheets = st.tabs([
+        "🔎 URL Lookup & Backup",
+        "🔄 Dead Sites Re-Check",
+        "🚫 Blacklist Domains",
+        "☁️ Google Sheets Sync",
+    ])
+
+    with tab_lookup:
+        with st.container(border=True):
+            st.markdown("### 🔎 Search Any URL / Domain in Permanent Database")
+            q_url = st.text_input("Enter Website URL or Domain", placeholder="e.g. example.com", key="db_lookup_q")
+            if st.button("Search Database", type="primary", key="db_lookup_btn") or q_url.strip():
+                em_res, bl_res = lookup_url_in_db(q_url.strip())
+                st.markdown(f"**Email Results Matched:** {len(em_res)}")
+                if not em_res.empty:
+                    st.dataframe(em_res, use_container_width=True, hide_index=True)
+                    render_export_buttons(em_res, "db_email_lookup", "DB Email Lookup", key_prefix="dbl_em")
+                st.markdown(f"**Backlinks Matched:** {len(bl_res)}")
+                if not bl_res.empty:
+                    st.dataframe(bl_res, use_container_width=True, hide_index=True)
+            else:
+                with sqlite3.connect(HISTORY_DB) as conn:
+                    all_em = pd.read_sql_query(
+                        "SELECT url AS Website, root_domain AS 'Root Domain', site_status AS 'Site Status', "
+                        "best_email AS 'Best Email', email_count AS 'Email Count', source_type AS Source, "
+                        "scanned_at AS 'Scanned At' FROM email_results ORDER BY id DESC LIMIT 500",
+                        conn,
+                    )
+                    all_bl_cnt = conn.execute("SELECT COUNT(*) FROM backlink_results").fetchone()[0]
+                m1, m2 = st.columns(2)
+                m1.metric("Saved Email Sites (SQLite)", len(all_em))
+                m2.metric("Saved Backlinks (SQLite)", all_bl_cnt)
+                if not all_em.empty:
+                    st.dataframe(all_em, use_container_width=True, hide_index=True)
+                    render_export_buttons(all_em, "master_email_database", "Master Email DB", key_prefix="dbl_all")
+
+    with tab_dead:
+        with st.container(border=True):
+            st.markdown("### 🔄 Dead Sites Re-Check Queue")
+            st.caption("Normal scan mein jo sites Dead hui thin wo yahan alag table mein save hoti hain. GitHub Actions background run ke liye `dead_sites_queue.json` automatically update hoti hai.")
+            with sqlite3.connect(HISTORY_DB) as conn:
+                dead_df = pd.read_sql_query(
+                    "SELECT url AS URL, root_domain AS 'Root Domain', last_error AS 'Last Error', "
+                    "recheck_status AS Status, attempts AS Attempts, best_email AS 'Found Email', "
+                    "updated_at AS 'Updated At' FROM dead_sites_queue ORDER BY id DESC",
+                    conn,
+                )
+            if dead_df.empty:
+                st.info("Abhi Dead Sites queue khali hai.")
+            else:
+                st.dataframe(dead_df, use_container_width=True, hide_index=True)
+                rc1, rc2 = st.columns(2)
+                max_recheck = rc1.number_input("Max sites to re-check now", 1, 50, min(10, len(dead_df)), key="dead_rc_n")
+                recheck_btn = rc2.button("🔄 Re-Check Dead Sites Now", type="primary", use_container_width=True, key="dead_rc_btn")
+                if recheck_btn:
+                    pending_urls = dead_df["URL"].tolist()[: int(max_recheck)]
+                    rc_records = []
+                    prog = st.progress(0, text="Re-checking dead sites...")
+                    for i, u in enumerate(pending_urls, start=1):
+                        sc = v21_scan_site(u, delay=max(1.0, float(delay)), use_browser=use_browser, max_pages=15)
+                        rc_records.append(v21_build_record(u, sc))
+                        prog.progress(i / len(pending_urls), text=f"Re-checked {i}/{len(pending_urls)}: {u}")
+                    prog.empty()
+                    save_email_records_to_db(rc_records, source_type="dead_recheck")
+                    rc_df = pd.DataFrame(rc_records)
+                    scfg = load_sheets_config()
+                    if scfg.get("enabled") and not rc_df.empty:
+                        ok, msg = sync_dataframe_to_google_sheets(rc_df, scfg.get("tab_dead_recheck", "Dead_Sites_Recheck"), scfg)
+                        st.caption(f"Google Sheets: {msg}")
+                    st.success(f"Re-checked {len(rc_records)} site(s) and updated SQLite DB.")
+                    st.dataframe(rc_df, use_container_width=True, hide_index=True)
+
+    with tab_bl:
+        with st.container(border=True):
+            st.markdown("### 🚫 Blacklisted / Junk Domains")
+            b1, b2 = st.columns([3, 1])
+            new_bl_dom = b1.text_input("Add domain to blacklist", placeholder="e.g. spamdomain.com", key="bl_add_input")
+            if b2.button("➕ Add Domain", type="primary", use_container_width=True, key="bl_add_btn"):
+                if new_bl_dom.strip():
+                    add_blacklisted_domain(new_bl_dom.strip(), "User Blacklist")
+                    st.success(f"Blacklisted: {new_bl_dom.strip()}")
+                    st.rerun()
+            with sqlite3.connect(HISTORY_DB) as conn:
+                bl_table = pd.read_sql_query("SELECT domain AS Domain, reason AS Reason, added_at AS 'Added At' FROM blacklisted_domains ORDER BY domain", conn)
+            st.dataframe(bl_table, use_container_width=True, hide_index=True)
+            rm_dom = st.selectbox("Remove domain from blacklist", [""] + bl_table["Domain"].tolist(), key="bl_rm_sel")
+            if st.button("🗑️ Remove Selected", key="bl_rm_btn") and rm_dom:
+                remove_blacklisted_domain(rm_dom)
+                st.rerun()
+
+    with tab_sheets:
+        with st.container(border=True):
+            st.markdown("### ☁️ Google Sheets Auto-Sync Configuration")
+            st.caption("Email Extraction, Dead Sites Re-Check aur Backlinks ka data auto-save hoga (SQLite backup ke saath).")
+            scfg = load_sheets_config()
+            en = st.toggle("Enable Auto-Sync to Google Sheets", value=bool(scfg.get("enabled")), key="gs_enabled")
+            sid = st.text_input("Google Sheet ID", value=scfg.get("sheet_id", ""), placeholder="Spreadsheet URL mein /d/ aur /edit ke darmiyan wala ID", key="gs_sheet_id")
+            akey = st.text_input("Google API Key (Optional / Read-Only)", value=scfg.get("api_key", ""), type="password", key="gs_api_key")
+            sa_json = st.text_area("Service Account JSON (Write access ke liye zaroori)", value=scfg.get("service_account_json", ""), height=140, key="gs_sa_json")
+            tc1, tc2, tc3 = st.columns(3)
+            t_em = tc1.text_input("Emails Tab", value=scfg.get("tab_emails", "Email_Extraction"), key="gs_t_em")
+            t_dr = tc2.text_input("Dead Recheck Tab", value=scfg.get("tab_dead_recheck", "Dead_Sites_Recheck"), key="gs_t_dr")
+            t_bl = tc3.text_input("Backlinks Tab", value=scfg.get("tab_backlinks", "Backlinks"), key="gs_t_bl")
+            if st.button("💾 Save Google Sheets Settings", type="primary", use_container_width=True, key="gs_save_btn"):
+                new_scfg = {
+                    "enabled": bool(en), "sheet_id": sid.strip(), "api_key": akey.strip(),
+                    "service_account_json": sa_json.strip(),
+                    "tab_emails": t_em.strip() or "Email_Extraction",
+                    "tab_dead_recheck": t_dr.strip() or "Dead_Sites_Recheck",
+                    "tab_backlinks": t_bl.strip() or "Backlinks",
+                }
+                save_sheets_config(new_scfg)
+                st.success("✅ Google Sheets settings saved!")
+
 
 # =========================================================
 # 22. PAGE: SETTINGS & 1-CLICK EMAIL CONFIGURATION
