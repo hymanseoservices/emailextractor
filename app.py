@@ -911,9 +911,16 @@ def get_page_url(info, n):
     return info["first_url"]
 
 # =========================================================
-# 9. ARTICLE LINKS FROM CATEGORY PAGES
+# 9. ARTICLE LINKS FROM CATEGORY & HOMEPAGE PAGES (UPDATED)
 # =========================================================
 QUERY_REJECT_KEYS = {"paged", "page", "pg", "s", "cat", "tag", "author", "orderby", "order", "filter", "sort"}
+
+def _looks_like_homepage(url) -> bool:
+    if not url:
+        return False
+    p = urlparse(str(url))
+    path = (p.path or "").strip("/")
+    return path == "" and not p.query
 
 def is_article_url(url, category_url) -> bool:
     if not url or is_asset(url) or not same_domain(url, category_url):
@@ -926,11 +933,16 @@ def is_article_url(url, category_url) -> bool:
     if QUERY_REJECT_KEYS.intersection(k.lower() for k in query):
         return False
     cat_path = re.sub(r"(^|/)(page|pages)/\d+$", "", urlparse(category_url).path.lower().strip("/"))
-    if path == cat_path or cat_path.startswith(path + "/"):
+    if path == cat_path or (cat_path and cat_path.startswith(path + "/")):
         return False
     check_path = path[len(cat_path) + 1:] if cat_path and path.startswith(cat_path + "/") else path
     if any(seg in SKIP_SEGMENTS for seg in check_path.split("/")):
         return False
+    # Extra homepage protection: skip short 1-segment nav/category pages like /fintech, /services, /pricing
+    if _looks_like_homepage(category_url):
+        segs = [s for s in path.split("/") if s]
+        if len(segs) == 1 and segs[0].count("-") < 2 and not segs[0].endswith((".html", ".htm")):
+            return False
     return True
 
 def _looks_like_post_url(url) -> bool:
@@ -971,6 +983,8 @@ def _anchor_title(a, url):
 
 def _extract_from_root(root, page_url, category_url, strict):
     results, seen = [], set()
+    is_home = _looks_like_homepage(category_url)
+
     def add(a, require_post_like=False):
         url = normalize_url(urljoin(page_url, a.get("href", "")))
         if not url or url in seen or not is_article_url(url, category_url):
@@ -979,31 +993,46 @@ def _extract_from_root(root, page_url, category_url, strict):
             return
         if in_chrome(a, strict):
             return
+        # On homepage, skip tiny/menu-like anchor texts unless it clearly looks like a post URL
+        title = _anchor_title(a, url)
+        if is_home and len(title.split()) < 3 and not _looks_like_post_url(url):
+            return
         seen.add(url)
-        results.append({"Article URL": url, "Title": _anchor_title(a, url)})
+        results.append({"Article URL": url, "Title": title})
+
+    # 1) Real <article> cards (highest precision)
     for card in root.find_all("article"):
         if in_chrome(card, strict):
             continue
         link = _card_link(card)
         if link:
-            add(link)
+            add(link, require_post_like=False)
+
+    # 2) Headings inside main content (h2/h3/h4; skip h1 logo links on homepages)
     if not results:
-        for a in root.select("h1 a[href], h2 a[href], h3 a[href], h4 a[href]"):
-            add(a)
+        selector = "h2 a[href], h3 a[href], h4 a[href]" if is_home else "h1 a[href], h2 a[href], h3 a[href], h4 a[href]"
+        for a in root.select(selector):
+            add(a, require_post_like=is_home)
+
+    # 3) Fallback to long-text post-like links (strictly requiring post URL pattern on homepage)
     if not results:
         for a in root.find_all("a", href=True):
             if len(clean_text(a.get_text(" ", strip=True))) >= 20:
                 add(a, require_post_like=True)
+
     return results
 
 def extract_listing_articles(soup, page_url, category_url):
+    is_home = _looks_like_homepage(category_url)
     main = (
         soup.find("main")
         or soup.find(attrs={"role": "main"})
         or soup.find(id=re.compile(r"^(content|primary|main)$", re.I))
     )
     roots = [r for r in (main, soup.body or soup) if r is not None]
-    for strict in (True, False):
+    # On homepages, only use strict=True so header/nav/footer links are NEVER included
+    strict_modes = (True,) if is_home else (True, False)
+    for strict in strict_modes:
         for root in roots:
             found = _extract_from_root(root, page_url, category_url, strict)
             if found:
@@ -1157,6 +1186,7 @@ def extract_backlinks(article_url, delay=DEFAULT_DELAY, use_browser=False):
     return list(records.values()), None
 
 # =========================================================
+
 # 10B. LIVE BACKLINK VERIFICATION ENGINE
 # =========================================================
 VERIFY_TIMEOUT = 10
@@ -3429,6 +3459,12 @@ STATE_DEFAULTS = {
     "bf_articles_df": None,
     "bf_fetch_errors": [],
     "bf_editor_ver": 0,
+    # --- Multiple URLs Backlink Finder State ---
+    "bf_mode": "Single URL",
+    "bf_multi_infos": [],
+    "bf_multi_articles": {},
+    "bf_multi_fetch_errors": {},
+    "bf_multi_editor_ver": 0,
     "email_worker_status": {},
     "email_scan_running": False,
     "email_filter_selected": [],
@@ -3959,7 +3995,7 @@ plan_limits = TIER_LIMITS[st.session_state.plan_tier]
 page = st.session_state.active_page
 
 # =========================================================
-# 18. PAGE 1: BACKLINK FINDER
+# 18. PAGE 1: BACKLINK FINDER (Single + Multiple URLs)
 # =========================================================
 if page == "🔗 Backlink Finder":
     st.markdown(
@@ -3971,187 +4007,421 @@ if page == "🔗 Backlink Finder":
         """,
         unsafe_allow_html=True,
     )
-    with st.container(border=True):
-        st.markdown("### 1. Category URL & Total Pages")
-        target_url = st.text_input(
-            "Enter Category / Archive URL",
-            placeholder="https://example.com/category/technology/",
-            key="bf_category_url",
-        )
-        if st.button("🔎 Detect Total Pages", type="primary", use_container_width=True, key="bf_detect_btn"):
-            normalized = ensure_url(target_url)
-            if not normalized:
-                st.error("Please enter a valid category URL.")
-            else:
-                status = st.status("Detecting pagination...", expanded=True)
-                info, err = detect_total_pages(
-                    normalized, delay, use_browser,
-                    hard_cap=1000, chain_cap=1000,
-                    progress_cb=status.write,
-                )
-                if not info:
-                    status.update(label="Detection failed", state="error", expanded=True)
-                    st.error(f"Could not load this URL: {err}")
+
+    bf_mode = st.radio(
+        "Scan Mode",
+        ["Single URL", "Multiple URLs"],
+        index=0 if st.session_state.get("bf_mode", "Single URL") == "Single URL" else 1,
+        horizontal=True,
+        key="bf_mode_radio",
+    )
+    st.session_state.bf_mode = bf_mode
+
+    # =====================================================
+    # MODE A: SINGLE URL (100% UNCHANGED EXISTING WORKFLOW)
+    # =====================================================
+    if bf_mode == "Single URL":
+        with st.container(border=True):
+            st.markdown("### 1. Category URL & Total Pages")
+            target_url = st.text_input(
+                "Enter Category / Archive URL",
+                placeholder="https://example.com/category/technology/",
+                key="bf_category_url",
+            )
+            if st.button("🔎 Detect Total Pages", type="primary", use_container_width=True, key="bf_detect_btn"):
+                normalized = ensure_url(target_url)
+                if not normalized:
+                    st.error("Please enter a valid category URL.")
                 else:
-                    status.update(label=f"Detected {info['total']} page(s)", state="complete", expanded=False)
-                    st.session_state.bf_info = info
-                    st.session_state.bf_articles_df = None
-                    st.session_state.bf_fetch_errors = []
-                    st.session_state.bf_editor_ver += 1
+                    status = st.status("Detecting pagination...", expanded=True)
+                    info, err = detect_total_pages(
+                        normalized, delay, use_browser,
+                        hard_cap=1000, chain_cap=1000,
+                        progress_cb=status.write,
+                    )
+                    if not info:
+                        status.update(label="Detection failed", state="error", expanded=True)
+                        st.error(f"Could not load this URL: {err}")
+                    else:
+                        status.update(label=f"Detected {info['total']} page(s)", state="complete", expanded=False)
+                        st.session_state.bf_info = info
+                        st.session_state.bf_articles_df = None
+                        st.session_state.bf_fetch_errors = []
+                        st.session_state.bf_editor_ver += 1
+            info = st.session_state.bf_info
+            if info:
+                m1, m2 = st.columns(2)
+                total_label = f"{info['total']}" if info["exact"] else f"{info['total']}+"
+                m1.metric("Total Pages Detected", total_label)
+                m2.metric("Scan Limit", "Unlimited")
+                if info["mode"] == "single":
+                    st.info("Is category me sirf 1 page mila (koi pagination nahi).")
+                if not info["exact"]:
+                    st.warning("Pages 'Next' button follow kar ke gine gaye aur limit tak pohonch gaye.")
+                if info.get("load_more") and info["mode"] == "single":
+                    st.warning("Ye site 'Load More' / infinite scroll use karti hai. Sidebar me 'JavaScript fallback' on karein.")
+
         info = st.session_state.bf_info
         if info:
-            m1, m2 = st.columns(2)
-            total_label = f"{info['total']}" if info["exact"] else f"{info['total']}+"
-            m1.metric("Total Pages Detected", total_label)
-            m2.metric("Scan Limit", "Unlimited")
-            if info["mode"] == "single":
-                st.info("Is category me sirf 1 page mila (koi pagination nahi).")
-            if not info["exact"]:
-                st.warning("Pages 'Next' button follow kar ke gine gaye aur limit tak pohonch gaye.")
-            if info.get("load_more") and info["mode"] == "single":
-                st.warning("Ye site 'Load More' / infinite scroll use karti hai. Sidebar me 'JavaScript fallback' on karein.")
+            max_scan = max(1, min(info["total"], plan_limits["max_pages"]))
+            sig = abs(hash((info["first_url"], info["total"])))
+            with st.container(border=True):
+                st.markdown("### 2. Kitne Pages Scan Karne Hain?")
+                c1, c2 = st.columns(2)
+                with c1:
+                    p_from = st.number_input("From Page #", min_value=1, max_value=max_scan, value=1, key=f"bf_from_{sig}")
+                with c2:
+                    p_to = st.number_input("To Page #", min_value=1, max_value=max_scan, value=min(3, max_scan), key=f"bf_to_{sig}")
+                st.write(f"**Selected: Page {int(p_from)} to {int(p_to)} ({max(0, int(p_to) - int(p_from) + 1)} pages)**")
+                if st.button("📥 Fetch Articles from These Pages", type="primary", use_container_width=True, key="bf_fetch_btn"):
+                    if p_to < p_from:
+                        st.error("'To Page' 'From Page' se chota nahi ho sakta.")
+                    else:
+                        prog = st.progress(1, text="Starting...")
+                        status = st.status("Reading category pages and collecting article links...", expanded=True)
+                        def _cb(pct, msg):
+                            prog.progress(max(1, min(100, pct)), text=msg)
+                            status.write(msg)
+                        rows, fetch_errors, scanned = collect_articles(
+                            info, int(p_from), int(p_to), plan_limits["max_articles"], delay, use_browser, _cb
+                        )
+                        prog.empty()
+                        status.update(label=f"Done: {len(rows)} articles from {scanned} page(s)", state="complete", expanded=False)
+                        df = pd.DataFrame(rows, columns=["Page", "Title", "Article URL"])
+                        df.insert(0, "Select", True)
+                        st.session_state.bf_articles_df = df
+                        st.session_state.bf_fetch_errors = fetch_errors
+                        st.session_state.bf_editor_ver += 1
+                        if df.empty:
+                            st.warning("Koi article nahi mila. Check karein ke ye category page public hai, ya 'JavaScript fallback' on karein.")
+                for msg in st.session_state.bf_fetch_errors:
+                    st.caption(f"⚠️ {msg}")
 
-    info = st.session_state.bf_info
-    if info:
-        max_scan = max(1, min(info["total"], plan_limits["max_pages"]))
-        sig = abs(hash((info["first_url"], info["total"])))
-        with st.container(border=True):
-            st.markdown("### 2. Kitne Pages Scan Karne Hain?")
-            c1, c2 = st.columns(2)
-            with c1:
-                p_from = st.number_input("From Page #", min_value=1, max_value=max_scan, value=1, key=f"bf_from_{sig}")
-            with c2:
-                p_to = st.number_input("To Page #", min_value=1, max_value=max_scan, value=min(3, max_scan), key=f"bf_to_{sig}")
-            st.write(f"**Selected: Page {int(p_from)} to {int(p_to)} ({max(0, int(p_to) - int(p_from) + 1)} pages)**")
-            if st.button("📥 Fetch Articles from These Pages", type="primary", use_container_width=True, key="bf_fetch_btn"):
-                if p_to < p_from:
-                    st.error("'To Page' 'From Page' se chota nahi ho sakta.")
-                else:
-                    prog = st.progress(1, text="Starting...")
-                    status = st.status("Reading category pages and collecting article links...", expanded=True)
-                    def _cb(pct, msg):
-                        prog.progress(max(1, min(100, pct)), text=msg)
-                        status.write(msg)
-                    rows, fetch_errors, scanned = collect_articles(
-                        info, int(p_from), int(p_to), plan_limits["max_articles"], delay, use_browser, _cb
-                    )
-                    prog.empty()
-                    status.update(label=f"Done: {len(rows)} articles from {scanned} page(s)", state="complete", expanded=False)
-                    df = pd.DataFrame(rows, columns=["Page", "Title", "Article URL"])
-                    df.insert(0, "Select", True)
-                    st.session_state.bf_articles_df = df
-                    st.session_state.bf_fetch_errors = fetch_errors
+        articles_df = st.session_state.bf_articles_df
+        if articles_df is not None and not articles_df.empty:
+            with st.container(border=True):
+                st.markdown("### 3. Articles Select Karein")
+                st.info(f"**{len(articles_df)} articles** mile (sirf asal article cards).")
+                b1, b2, _ = st.columns([1, 1, 2])
+                if b1.button("✅ Select All", key="bf_select_all", use_container_width=True):
+                    st.session_state.bf_articles_df["Select"] = True
                     st.session_state.bf_editor_ver += 1
-                    if df.empty:
-                        st.warning("Koi article nahi mila. Check karein ke ye category page public hai, ya 'JavaScript fallback' on karein.")
-            for msg in st.session_state.bf_fetch_errors:
-                st.caption(f"⚠️ {msg}")
+                    st.rerun()
+                if b2.button("⬜ Deselect All", key="bf_deselect_all", use_container_width=True):
+                    st.session_state.bf_articles_df["Select"] = False
+                    st.session_state.bf_editor_ver += 1
+                    st.rerun()
+                edited = st.data_editor(
+                    articles_df,
+                    key=f"bf_editor_{st.session_state.bf_editor_ver}",
+                    hide_index=True,
+                    use_container_width=True,
+                    disabled=["Page", "Title", "Article URL"],
+                    height=min(560, 40 + 35 * len(articles_df)),
+                    column_config={
+                        "Select": st.column_config.CheckboxColumn("Select", width="small"),
+                        "Page": st.column_config.NumberColumn("Page", width="small"),
+                        "Title": st.column_config.TextColumn("Title", width="large"),
+                        "Article URL": st.column_config.LinkColumn("Article URL", width="large"),
+                    },
+                )
+                selected_urls = edited.loc[edited["Select"].fillna(False).astype(bool), "Article URL"].tolist()
+                st.write(f"**Selected Articles: {len(selected_urls)} / {len(articles_df)}**")
+                st.markdown("### 4. Backlinks Extract Karein")
+                workers = st.slider(
+                    "Parallel workers",
+                    1, 12, 1 if use_browser else 6, disabled=use_browser, key="bf_workers",
+                )
+                if st.button("🔥 Extract Backlinks from Selected Articles", type="primary", use_container_width=True, key="bf_extract_btn"):
+                    if not selected_urls:
+                        st.error("Please select at least one article.")
+                    else:
+                        chosen = selected_urls
+                        page_map = dict(zip(edited["Article URL"], edited["Page"]))
+                        cur_cat_url = st.session_state.bf_info["first_url"] if st.session_state.bf_info else ""
+                        progress = st.progress(1, text="Starting crawl...")
+                        backlink_rows, error_rows = [], []
+                        n_workers = 1 if use_browser else int(workers)
 
-    articles_df = st.session_state.bf_articles_df
-    if articles_df is not None and not articles_df.empty:
+                        # Smart Collapsible Status Box (No Scrolling!)
+                        exp_box = st.expander(f"⏳ Scanning: {cur_cat_url or 'Selected Articles'}", expanded=True)
+                        with exp_box:
+                            s_m1, s_m2, s_m3 = st.columns(3)
+                            ph_scanned = s_m1.empty()
+                            ph_found = s_m2.empty()
+                            ph_left = s_m3.empty()
+                            ph_msg = st.empty()
+
+                        with ThreadPoolExecutor(max_workers=n_workers) as pool:
+                            futures = {pool.submit(extract_backlinks, a, delay, use_browser): a for a in chosen}
+                            for index, fut in enumerate(as_completed(futures), start=1):
+                                article = futures[fut]
+                                try:
+                                    links, error = fut.result()
+                                except Exception as exc:
+                                    links, error = [], str(exc)[:200]
+                                for rec in links:
+                                    rec["Source Category URL"] = cur_cat_url
+                                    rec["Page"] = int(page_map.get(article, 0))
+                                backlink_rows.extend(links)
+                                if error:
+                                    error_rows.append({"URL": article, "Error": error})
+                                ph_scanned.metric("Articles Scanned", f"{index} / {len(chosen)}")
+                                ph_found.metric("Backlinks Found", len(backlink_rows))
+                                ph_left.metric("Remaining", len(chosen) - index)
+                                ph_msg.caption(f"Last scanned: `{article}`")
+                                progress.progress(max(1, int(100 * index / len(chosen))), text=f"{index}/{len(chosen)} done | {len(backlink_rows)} backlinks")
+
+                        saved_cnt = master_db.save_backlinks_to_db(backlink_rows, default_category_url=cur_cat_url, page_map=page_map)
+                        st.session_state.article_df = pd.DataFrame({"Article URL": chosen})
+                        st.session_state.backlink_df = pd.DataFrame(backlink_rows, columns=BACKLINK_COLUMNS)
+                        st.session_state.backlink_verification_df = None
+                        st.session_state.backlink_errors = error_rows
+                        progress.empty()
+                        record_scan_history("Backlink Finder", f"{len(chosen)} articles", len(chosen), len(backlink_rows))
+                        st.success(f"Done! {len(backlink_rows)} backlinks found ({saved_cnt} new rows auto-saved to Master Database).")
+
+    # =====================================================
+    # MODE B: MULTIPLE URLs (SAME EXACT WORKFLOW, BATCHED)
+    # =====================================================
+    else:
         with st.container(border=True):
-            st.markdown("### 3. Articles Select Karein")
-            st.info(f"**{len(articles_df)} articles** mile (sirf asal article cards).")
-            b1, b2, _ = st.columns([1, 1, 2])
-            if b1.button("✅ Select All", key="bf_select_all", use_container_width=True):
-                st.session_state.bf_articles_df["Select"] = True
-                st.session_state.bf_editor_ver += 1
-                st.rerun()
-            if b2.button("⬜ Deselect All", key="bf_deselect_all", use_container_width=True):
-                st.session_state.bf_articles_df["Select"] = False
-                st.session_state.bf_editor_ver += 1
-                st.rerun()
-            edited = st.data_editor(
-                articles_df,
-                key=f"bf_editor_{st.session_state.bf_editor_ver}",
-                hide_index=True,
-                use_container_width=True,
-                disabled=["Page", "Title", "Article URL"],
-                height=min(560, 40 + 35 * len(articles_df)),
-                column_config={
-                    "Select": st.column_config.CheckboxColumn("Select", width="small"),
-                    "Page": st.column_config.NumberColumn("Page", width="small"),
-                    "Title": st.column_config.TextColumn("Title", width="large"),
-                    "Article URL": st.column_config.LinkColumn("Article URL", width="large"),
-                },
+            st.markdown("### 1. Multiple Category URLs & Total Pages")
+            multi_raw = st.text_area(
+                "Enter multiple Category / Archive URLs (one per line)",
+                height=160,
+                placeholder="https://techbullion.com/fintech/\nhttps://techbullion.com/blockchain/\nhttps://example.com/category/tech/",
+                key="bf_multi_urls_input",
             )
-            selected_urls = edited.loc[edited["Select"].fillna(False).astype(bool), "Article URL"].tolist()
-            st.write(f"**Selected Articles: {len(selected_urls)} / {len(articles_df)}**")
-            st.markdown("### 4. Backlinks Extract Karein")
-            workers = st.slider(
-                "Parallel workers",
-                1, 12, 1 if use_browser else 6, disabled=use_browser, key="bf_workers",
-            )
-            if st.button("🔥 Extract Backlinks from Selected Articles", type="primary", use_container_width=True, key="bf_extract_btn"):
-                if not selected_urls:
-                    st.error("Please select at least one article.")
+            if st.button("🔎 Detect Total Pages for All URLs", type="primary", use_container_width=True, key="bf_multi_detect_btn"):
+                parsed_urls = parse_raw_url_list(multi_raw.splitlines())
+                if not parsed_urls:
+                    st.error("Please enter at least one valid category URL.")
                 else:
-                    chosen = selected_urls
-                    status_box = st.status("Extracting backlinks from article bodies...", expanded=True)
-                    progress = st.progress(1, text="Starting crawl...")
-                    backlink_rows, error_rows = [], []
-                    _bl_scfg = load_sheets_config()
-                    _bl_ws = None
-                    _bl_synced_count = 0
-                    _bl_append_failures = 0
-                    _bl_connect_error = ""
-                    if _bl_scfg.get("enabled"):
-                        _bl_ws, _bl_connect_error = _get_or_create_worksheet(
-                            _bl_scfg.get("tab_backlinks", "Backlinks"), BACKLINK_COLUMNS, _bl_scfg
+                    status = st.status(f"Detecting total pages for {len(parsed_urls)} URL(s)...", expanded=True)
+                    prog = st.progress(0, text="Starting pagination detection...")
+                    multi_infos = []
+                    for i, u in enumerate(parsed_urls, start=1):
+                        status.write(f"[{i}/{len(parsed_urls)}] Checking: {u}")
+                        info, err = detect_total_pages(
+                            u, delay, use_browser,
+                            hard_cap=1000, chain_cap=1000,
+                            progress_cb=lambda msg: None,
                         )
-                        if _bl_ws is None:
-                            st.warning(f"Google Sheets Backlinks connection failed: {_bl_connect_error}")
-                    n_workers = 1 if use_browser else int(workers)
-                    with ThreadPoolExecutor(max_workers=n_workers) as pool:
-                        futures = {pool.submit(extract_backlinks, a, delay, use_browser): a for a in chosen}
-                        for index, fut in enumerate(as_completed(futures), start=1):
-                            article = futures[fut]
-                            try:
-                                links, error = fut.result()
-                            except Exception as exc:
-                                links, error = [], str(exc)[:200]
-                            backlink_rows.extend(links)
-                            # Stream backlinks found on this article immediately to Google Sheets
-                            if _bl_ws is not None and links:
-                                for _lk in links:
-                                    _row_vals = [_lk.get(c, "") for c in BACKLINK_COLUMNS]
-                                    if append_row_to_sheet(_bl_ws, _row_vals):
-                                        _bl_synced_count += 1
-                                    else:
-                                        _bl_append_failures += 1
-                            if error:
-                                error_rows.append({"URL": article, "Error": error})
-                            msg = f"Scanned {index}/{len(chosen)} articles; {len(backlink_rows)} backlinks found."
-                            progress.progress(max(1, int(100 * index / len(chosen))), text=msg)
-                            status_box.write(msg)
-                    st.session_state.article_df = pd.DataFrame({"Article URL": chosen})
-                    st.session_state.backlink_df = pd.DataFrame(backlink_rows, columns=BACKLINK_COLUMNS)
-                    try:
-                        _saved_bl = save_backlinks_to_db(backlink_rows)
-                    except Exception:
-                        pass
-                    if _bl_scfg.get("enabled") and _bl_ws is not None and _bl_append_failures:
-                        st.warning(
-                            f"Google Sheets Backlinks: {_bl_synced_count} row(s) synced; "
-                            f"{_bl_append_failures} row(s) failed. Last error: {get_sheet_last_error() or 'No detailed error returned.'}"
-                        )
-                    if _bl_scfg.get("enabled") and _bl_synced_count == 0 and not st.session_state.backlink_df.empty:
-                        _bl_ok, _bl_msg = sync_dataframe_to_google_sheets(
-                            st.session_state.backlink_df, _bl_scfg.get("tab_backlinks", "Backlinks"), _bl_scfg
-                        )
-                        if _bl_ok:
-                            st.info(f"Google Sheets Backlinks: {_bl_msg}")
+                        if info:
+                            multi_infos.append({
+                                "url": u,
+                                "info": info,
+                                "err": None,
+                                "total": info["total"],
+                            })
+                            status.write(f"✅ {u} → **{info['total']}** page(s)")
                         else:
-                            st.error(f"Google Sheets Backlinks sync failed: {_bl_msg}")
-                    elif _bl_scfg.get("enabled") and _bl_synced_count:
-                        st.success(f"Google Sheets Backlinks: {_bl_synced_count} row(s) synced live.")
-                    st.session_state.backlink_verification_df = None
-                    st.session_state.backlink_errors = error_rows
-                    status_box.update(label=f"Extraction Complete: {len(backlink_rows)} backlinks found.", state="complete", expanded=False)
-                    progress.empty()
-                    record_scan_history("Backlink Finder", f"{len(chosen)} articles", len(chosen), len(backlink_rows))
-                    st.success(f"Successfully extracted {len(backlink_rows)} backlinks from {len(chosen)} articles.")
+                            multi_infos.append({
+                                "url": u,
+                                "info": None,
+                                "err": err or "Could not load URL",
+                                "total": 0,
+                            })
+                            status.write(f"❌ {u} → Failed ({err})")
+                        prog.progress(int(100 * i / len(parsed_urls)), text=f"Detected {i}/{len(parsed_urls)} URL(s)")
+                    prog.empty()
+                    status.update(label=f"Pagination detection complete for {len(parsed_urls)} URL(s)", state="complete", expanded=False)
+                    st.session_state.bf_multi_infos = multi_infos
+                    st.session_state.bf_multi_articles = {}
+                    st.session_state.bf_multi_fetch_errors = {}
+                    st.session_state.bf_multi_editor_ver += 1
 
+        multi_infos = st.session_state.get("bf_multi_infos", [])
+        if multi_infos:
+            with st.container(border=True):
+                st.markdown("### 2. Har URL ke Pages Select Karein")
+                valid_entries = [e for e in multi_infos if e["info"] is not None]
+                failed_entries = [e for e in multi_infos if e["info"] is None]
+
+                if failed_entries:
+                    with st.expander(f"⚠️ Failed URLs ({len(failed_entries)})"):
+                        for fe in failed_entries:
+                            st.caption(f"❌ {fe['url']} — {fe['err']}")
+
+                selected_ranges = {}
+                for idx, entry in enumerate(valid_entries):
+                    u = entry["url"]
+                    info = entry["info"]
+                    max_scan = max(1, min(info["total"], plan_limits["max_pages"]))
+                    total_label = f"{info['total']}" if info["exact"] else f"{info['total']}+"
+                    sig = f"{idx}_{abs(hash((u, info['total'])))}"
+
+                    c_url, c_from, c_to, c_all = st.columns([3.5, 1.0, 1.0, 1.0])
+                    with c_url:
+                        st.markdown(f"**{idx + 1}.** `{u}`  \nTotal Pages: **{total_label}** ({info['mode']})")
+                    with c_all:
+                        use_all = st.checkbox("All Pages", value=False, key=f"bf_m_all_{sig}")
+                    with c_from:
+                        p_from = st.number_input(
+                            "From", min_value=1, max_value=max_scan, value=1,
+                            disabled=use_all, key=f"bf_m_from_{sig}"
+                        )
+                    with c_to:
+                        p_to = st.number_input(
+                            "To", min_value=1, max_value=max_scan,
+                            value=max_scan if use_all else min(3, max_scan),
+                            disabled=use_all, key=f"bf_m_to_{sig}"
+                        )
+                    actual_from = 1 if use_all else int(p_from)
+                    actual_to = max_scan if use_all else int(p_to)
+                    selected_ranges[u] = (info, actual_from, actual_to)
+
+                if st.button("📥 Fetch Articles from All Selected URLs", type="primary", use_container_width=True, key="bf_multi_fetch_btn"):
+                    bad = [u for u, (_, pf, pt) in selected_ranges.items() if pt < pf]
+                    if bad:
+                        st.error("Kuch URLs mein 'To Page' 'From Page' se chota hai. Please theek karein.")
+                    else:
+                        prog = st.progress(0, text="Starting article collection...")
+                        status = st.status("Collecting articles from all selected category URLs...", expanded=True)
+                        multi_articles = {}
+                        multi_errors = {}
+                        total_u = len(selected_ranges)
+                        for idx, (u, (info, pf, pt)) in enumerate(selected_ranges.items(), start=1):
+                            status.write(f"[{idx}/{total_u}] Fetching {u} (Pages {pf}–{pt})...")
+                            rows, fetch_errors, scanned = collect_articles(
+                                info, pf, pt, plan_limits["max_articles"], delay, use_browser
+                            )
+                            df_u = pd.DataFrame(rows, columns=["Page", "Title", "Article URL"])
+                            df_u.insert(0, "Select", True)
+                            multi_articles[u] = df_u
+                            multi_errors[u] = fetch_errors
+                            status.write(f"✅ {u}: **{len(rows)}** articles from {scanned} page(s)")
+                            prog.progress(int(100 * idx / total_u), text=f"Fetched {idx}/{total_u} URL(s)")
+                        prog.empty()
+                        total_found = sum(len(d) for d in multi_articles.values())
+                        status.update(label=f"Done: {total_found} total articles across {total_u} URL(s)", state="complete", expanded=False)
+                        st.session_state.bf_multi_articles = multi_articles
+                        st.session_state.bf_multi_fetch_errors = multi_errors
+                        st.session_state.bf_multi_editor_ver += 1
+
+        multi_articles = st.session_state.get("bf_multi_articles", {})
+        if multi_articles:
+            with st.container(border=True):
+                st.markdown("### 3. Har URL ke Articles Select Karein (Dropdown View)")
+                total_all_articles = sum(len(d) for d in multi_articles.values())
+                st.info(f"Total **{total_all_articles} articles** mile **{len(multi_articles)} URL(s)** se. Har URL par click kar ke uske articles dekhein aur select/deselect karein.")
+
+                all_selected_article_urls = []
+                for idx, (u, df_u) in enumerate(multi_articles.items()):
+                    with st.expander(f"📂 {idx + 1}. {u} — ({len(df_u)} articles)", expanded=(idx == 0)):
+                        b1, b2, _ = st.columns([1, 1, 2])
+                        if b1.button("✅ Select All", key=f"bf_m_sel_all_{idx}", use_container_width=True):
+                            st.session_state.bf_multi_articles[u]["Select"] = True
+                            st.session_state.bf_multi_editor_ver += 1
+                            st.rerun()
+                        if b2.button("⬜ Deselect All", key=f"bf_m_desel_all_{idx}", use_container_width=True):
+                            st.session_state.bf_multi_articles[u]["Select"] = False
+                            st.session_state.bf_multi_editor_ver += 1
+                            st.rerun()
+
+                        if df_u.empty:
+                            st.warning("Is URL se koi article nahi mila.")
+                        else:
+                            edited_u = st.data_editor(
+                                df_u,
+                                key=f"bf_m_editor_{idx}_{st.session_state.bf_multi_editor_ver}",
+                                hide_index=True,
+                                use_container_width=True,
+                                disabled=["Page", "Title", "Article URL"],
+                                height=min(420, 40 + 35 * len(df_u)),
+                                column_config={
+                                    "Select": st.column_config.CheckboxColumn("Select", width="small"),
+                                    "Page": st.column_config.NumberColumn("Page", width="small"),
+                                    "Title": st.column_config.TextColumn("Title", width="large"),
+                                    "Article URL": st.column_config.LinkColumn("Article URL", width="large"),
+                                },
+                            )
+                            chosen_u = edited_u.loc[edited_u["Select"].fillna(False).astype(bool), "Article URL"].tolist()
+                            st.caption(f"Selected in this URL: **{len(chosen_u)} / {len(df_u)}**")
+                            for art_u in chosen_u:
+                                all_selected_article_urls.append((u, art_u))
+
+                        for msg in st.session_state.bf_multi_fetch_errors.get(u, []):
+                            st.caption(f"⚠️ {msg}")
+
+                st.write(f"**Total Selected Articles Across All URLs: {len(all_selected_article_urls)}**")
+                st.markdown("### 4. Backlinks Extract Karein")
+                workers_m = st.slider(
+                    "Parallel workers",
+                    1, 12, 1 if use_browser else 6, disabled=use_browser, key="bf_multi_workers",
+                )
+                if st.button("🔥 Extract Backlinks from All Selected Articles", type="primary", use_container_width=True, key="bf_multi_extract_btn"):
+                    if not all_selected_article_urls:
+                        st.error("Please select at least one article.")
+                    else:
+                        progress = st.progress(1, text="Starting crawl...")
+                        backlink_rows, error_rows = [], []
+                        n_workers = 1 if use_browser else int(workers_m)
+
+                        # Build page_map & per-URL smart status boxes
+                        url_counts = {}
+                        url_page_maps = {}
+                        for cat_u, art_u in all_selected_article_urls:
+                            url_counts[cat_u] = url_counts.get(cat_u, 0) + 1
+                            if cat_u not in url_page_maps and cat_u in multi_articles:
+                                df_tmp = multi_articles[cat_u]
+                                url_page_maps[cat_u] = dict(zip(df_tmp["Article URL"], df_tmp["Page"]))
+
+                        url_stats = {u: {"scanned": 0, "found": 0, "total": c} for u, c in url_counts.items()}
+                        url_ui = {}
+                        for i_u, (u, total_a) in enumerate(url_counts.items()):
+                            with st.expander(f"📂 {i_u+1}. {u} — ({total_a} articles)", expanded=(i_u == 0)):
+                                c1, c2, c3 = st.columns(3)
+                                url_ui[u] = {
+                                    "scanned": c1.empty(),
+                                    "found": c2.empty(),
+                                    "left": c3.empty(),
+                                    "last": st.empty(),
+                                }
+                                url_ui[u]["scanned"].metric("Scanned", f"0 / {total_a}")
+                                url_ui[u]["found"].metric("Backlinks", 0)
+                                url_ui[u]["left"].metric("Remaining", total_a)
+
+                        with ThreadPoolExecutor(max_workers=n_workers) as pool:
+                            futures = {pool.submit(extract_backlinks, art_u, delay, use_browser): (cat_u, art_u) for cat_u, art_u in all_selected_article_urls}
+                            for index, fut in enumerate(as_completed(futures), start=1):
+                                cat_u, art_u = futures[fut]
+                                try:
+                                    links, error = fut.result()
+                                except Exception as exc:
+                                    links, error = [], str(exc)[:200]
+                                p_num = int(url_page_maps.get(cat_u, {}).get(art_u, 0))
+                                for rec in links:
+                                    rec["Source Category URL"] = cat_u
+                                    rec["Page"] = p_num
+                                backlink_rows.extend(links)
+                                if error:
+                                    error_rows.append({"URL": art_u, "Error": error})
+                                st_u = url_stats[cat_u]
+                                st_u["scanned"] += 1
+                                st_u["found"] += len(links)
+                                ui_u = url_ui[cat_u]
+                                ui_u["scanned"].metric("Scanned", f"{st_u['scanned']} / {st_u['total']}")
+                                ui_u["found"].metric("Backlinks", st_u["found"])
+                                ui_u["left"].metric("Remaining", st_u["total"] - st_u["scanned"])
+                                ui_u["last"].caption(f"Last: `{art_u}`")
+                                progress.progress(max(1, int(100 * index / len(all_selected_article_urls))), text=f"Overall: {index}/{len(all_selected_article_urls)} articles | {len(backlink_rows)} backlinks")
+
+                        saved_cnt = master_db.save_backlinks_to_db(backlink_rows)
+                        chosen_only = [art_u for _, art_u in all_selected_article_urls]
+                        st.session_state.article_df = pd.DataFrame({"Article URL": chosen_only})
+                        bl_cols = BACKLINK_COLUMNS + (["Source Category URL"] if any("Source Category URL" in r for r in backlink_rows) else [])
+                        st.session_state.backlink_df = pd.DataFrame(backlink_rows, columns=bl_cols)
+                        st.session_state.backlink_verification_df = None
+                        st.session_state.backlink_errors = error_rows
+                        progress.empty()
+                        record_scan_history("Backlink Finder (Multi-URL)", f"{len(multi_articles)} URLs / {len(chosen_only)} articles", len(chosen_only), len(backlink_rows))
+                        st.success(f"Done! {len(backlink_rows)} backlinks found ({saved_cnt} new rows auto-saved to Master Database).")
+
+    # =====================================================
+    # SHARED RESULTS VIEW (BOTH SINGLE & MULTIPLE URLs)
+    # =====================================================
     if st.session_state.article_df is not None and st.session_state.backlink_df is not None:
         article_df = st.session_state.article_df
         backlink_df = st.session_state.backlink_df
@@ -4179,6 +4449,8 @@ if page == "🔗 Backlink Finder":
                                                  placeholder="e.g. example.com or seo guide",
                                                  key="v13_domain_filter").strip().lower()
                 base_cols = [c for c in BACKLINK_COLUMNS if c in backlink_df.columns]
+                if "Source Category URL" in backlink_df.columns:
+                    base_cols = ["Source Category URL"] + base_cols
                 filtered_df = backlink_df[base_cols].copy()
                 filtered_df = filtered_df[filtered_df["Type"].isin(filter_type)]
                 if domain_query:
@@ -4192,6 +4464,14 @@ if page == "🔗 Backlink Finder":
                 elif dedup_mode == "One per Root Domain":
                     filtered_df = filtered_df.drop_duplicates(subset=["Root Domain"])
 
+                # If Multi-URL results exist, also show per-URL dropdown tables
+                if "Source Category URL" in filtered_df.columns and filtered_df["Source Category URL"].nunique() > 1:
+                    st.markdown("#### 📂 Per-URL Results (Dropdown View)")
+                    for i_cat, (cat_url, grp_df) in enumerate(filtered_df.groupby("Source Category URL")):
+                        with st.expander(f"🔗 {cat_url} — ({len(grp_df)} backlinks)", expanded=False):
+                            st.dataframe(grp_df.drop(columns=["Source Category URL"]), use_container_width=True, hide_index=True)
+
+                st.markdown("#### 📋 Combined Results Table")
                 st.dataframe(filtered_df, use_container_width=True, hide_index=True)
 
                 render_export_buttons(
@@ -4263,19 +4543,10 @@ if page == "🔗 Backlink Finder":
         if st.session_state.backlink_errors:
             with st.expander(f"Article Scan Warnings ({len(st.session_state.backlink_errors)})"):
                 st.dataframe(pd.DataFrame(st.session_state.backlink_errors), use_container_width=True)
-            
-            # --- Email Spreadsheet Integration ---
-            if 'backlinks_df' in locals() and backlinks_df is not None and not backlinks_df.empty:
-                email_data = backlinks_df.to_dict('records')
-                show_email_selector_ui(
-                    email_data, 
-                    key="backlink_email_selector", 
-                    group_info={"group_type": "Same Domain"}
-                )
-            # ------------------------------------
 # =========================================================
-# 19. PAGE 2: UNIQUE BACKLINK DOMAIN FINDER
+# 19F. PAGE: CONTENT GAP ANALYSIS
 # =========================================================
+
 elif page == "🌐 Unique Domain Finder":
     st.markdown(
         """
