@@ -1,4 +1,3 @@
-
 streamlit
 pandas
 requests
@@ -7,3 +6,5 @@ urllib3
 dnspython
 openpyxl
 playwright
+gspread
+google-auth
