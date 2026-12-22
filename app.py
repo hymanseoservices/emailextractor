@@ -3784,8 +3784,12 @@ def sync_dataframe_to_google_sheets(df: pd.DataFrame, tab_name: str, cfg: dict =
             ws.append_row(list(safe_df.columns))
         ws.append_rows(safe_df.values.tolist(), value_input_option="USER_ENTERED")
         return True, f"Synced {len(safe_df)} row(s) to tab '{tab_name}'."
-    except Exception as exc:
-        return False, f"Sheets sync failed: {str(exc)[:220]}"
+  except Exception as exc:
+    import traceback
+    print("=== SHEETS SYNC ERROR ===")
+    print(traceback.format_exc())
+    err_detail = str(exc).strip() or repr(exc)
+    return False, f"Sheets sync failed: {type(exc).__name__}: {err_detail[:220]}"
 
 
 # --- REAL-TIME STREAMING SYNC TO GOOGLE SHEETS ---
