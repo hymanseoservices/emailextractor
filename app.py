@@ -3770,6 +3770,55 @@ def sync_dataframe_to_google_sheets(df: pd.DataFrame, tab_name: str, cfg: dict =
         return False, f"Sheets sync failed: {str(exc)[:220]}"
 
 
+# --- REAL-TIME STREAMING SYNC TO GOOGLE SHEETS ---
+_SHEET_LOCK = threading.Lock()
+
+def _get_or_create_worksheet(tab_name: str, columns: list, cfg: dict = None):
+    """Open Google Sheet worksheet by name (create if missing) and ensure header row exists."""
+    c = cfg or load_sheets_config()
+    if not c.get("enabled"):
+        return None, "Google Sheets sync is disabled in Settings."
+    sheet_id = str(c.get("sheet_id") or "").strip()
+    if not sheet_id:
+        return None, "Google Sheet ID is missing in Settings."
+    sa_raw = str(c.get("service_account_json") or "").strip()
+    if not sa_raw:
+        return None, "Service Account JSON is required for writing to Google Sheets."
+    try:
+        import gspread
+        creds_dict = json.loads(sa_raw) if sa_raw.startswith("{") else None
+        if creds_dict is not None:
+            gc = gspread.service_account_from_dict(creds_dict)
+        else:
+            gc = gspread.service_account(filename=sa_raw)
+        sh = gc.open_by_key(sheet_id)
+        try:
+            ws = sh.worksheet(tab_name)
+        except Exception:
+            ws = sh.add_worksheet(title=tab_name, rows=1000, cols=max(20, len(columns) + 2))
+        existing = ws.get_all_values()
+        if not existing and columns:
+            ws.append_row(list(columns))
+        return ws, None
+    except Exception as exc:
+        return None, f"Sheets connect failed: {str(exc)[:220]}"
+
+def append_row_to_sheet(worksheet, row_data: list, max_retries: int = 3) -> bool:
+    """Thread-safe real-time single-row append with retry & rate-limit delay."""
+    if worksheet is None or not row_data:
+        return False
+    safe_row = ["" if v is None else str(v) for v in row_data]
+    for attempt in range(max_retries):
+        try:
+            with _SHEET_LOCK:
+                worksheet.append_row(safe_row, value_input_option="USER_ENTERED")
+                time.sleep(1.0)  # Respect Google API rate limit (~60 req/min)
+            return True
+        except Exception:
+            time.sleep(2.0 * (attempt + 1))
+    return False
+
+
 def load_persistent_history(limit=1000):
     try:
         with sqlite3.connect(HISTORY_DB) as conn:
@@ -4005,6 +4054,11 @@ if page == "🔗 Backlink Finder":
                     status_box = st.status("Extracting backlinks from article bodies...", expanded=True)
                     progress = st.progress(1, text="Starting crawl...")
                     backlink_rows, error_rows = [], []
+                    _bl_scfg = load_sheets_config()
+                    _bl_ws = None
+                    _bl_synced_count = 0
+                    if _bl_scfg.get("enabled"):
+                        _bl_ws, _ = _get_or_create_worksheet(_bl_scfg.get("tab_backlinks", "Backlinks"), BACKLINK_COLUMNS, _bl_scfg)
                     n_workers = 1 if use_browser else int(workers)
                     with ThreadPoolExecutor(max_workers=n_workers) as pool:
                         futures = {pool.submit(extract_backlinks, a, delay, use_browser): a for a in chosen}
@@ -4015,6 +4069,12 @@ if page == "🔗 Backlink Finder":
                             except Exception as exc:
                                 links, error = [], str(exc)[:200]
                             backlink_rows.extend(links)
+                            # Stream backlinks found on this article immediately to Google Sheets
+                            if _bl_ws is not None and links:
+                                for _lk in links:
+                                    _row_vals = [_lk.get(c, "") for c in BACKLINK_COLUMNS]
+                                    if append_row_to_sheet(_bl_ws, _row_vals):
+                                        _bl_synced_count += 1
                             if error:
                                 error_rows.append({"URL": article, "Error": error})
                             msg = f"Scanned {index}/{len(chosen)} articles; {len(backlink_rows)} backlinks found."
@@ -4024,9 +4084,8 @@ if page == "🔗 Backlink Finder":
                     st.session_state.backlink_df = pd.DataFrame(backlink_rows, columns=BACKLINK_COLUMNS)
                     try:
                         _saved_bl = save_backlinks_to_db(backlink_rows)
-                        _scfg = load_sheets_config()
-                        if _scfg.get("enabled") and not st.session_state.backlink_df.empty:
-                            sync_dataframe_to_google_sheets(st.session_state.backlink_df, _scfg.get("tab_backlinks", "Backlinks"), _scfg)
+                        if _bl_scfg.get("enabled") and _bl_synced_count == 0 and not st.session_state.backlink_df.empty:
+                            sync_dataframe_to_google_sheets(st.session_state.backlink_df, _bl_scfg.get("tab_backlinks", "Backlinks"), _bl_scfg)
                     except Exception:
                         pass
                     st.session_state.backlink_verification_df = None
@@ -4512,6 +4571,13 @@ elif page == "📧 Email Extraction":
                 worker_lock = threading.Lock()
                 worker_status = {site: {"status": "Queued", "current_url": "", "pages": 0, "emails": 0, "error": ""} for site in urls}
                 st.session_state.email_worker_status = worker_status
+                # Real-time streaming Google Sheet setup
+                _em_scfg = load_sheets_config()
+                _em_ws = None
+                _em_sheet_cols = None
+                _em_synced_count = 0
+                if _em_scfg.get("enabled"):
+                    _em_sheet_tab = _em_scfg.get("tab_emails", "Email_Extraction")
 
                 def _job(site):
                     def _progress(event, payload):
@@ -4544,14 +4610,27 @@ elif page == "📧 Email Extraction":
                         for i, f in enumerate(as_completed(futs), start=1):
                             site = futs[f]
                             try:
-                                records.append(f.result())
+                                rec = f.result()
                             except Exception as exc:
                                 with worker_lock:
                                     worker_status[site].update({"status": "Failed", "error": str(exc)[:180]})
-                                records.append(v21_build_record(
+                                rec = v21_build_record(
                                     site, {"emails": {}, "errors": [str(exc)[:150]], "pages": [], "page_log": [],
                                      "socials": set(), "phones": set(), "title": "", "is_live": False, "kinds": set()},
-                                ))
+                                )
+                            records.append(rec)
+                            # Stream this row immediately to Google Sheets if enabled
+                            if _em_scfg.get("enabled"):
+                                try:
+                                    if _em_ws is None:
+                                        _em_sheet_cols = list(rec.keys())
+                                        _em_ws, _ws_err = _get_or_create_worksheet(_em_sheet_tab, _em_sheet_cols, _em_scfg)
+                                    if _em_ws is not None and _em_sheet_cols:
+                                        _row_vals = [rec.get(c, "") for c in _em_sheet_cols]
+                                        if append_row_to_sheet(_em_ws, _row_vals):
+                                            _em_synced_count += 1
+                                except Exception:
+                                    pass
                             progress.progress(i / len(urls), text=f"Done {i}/{len(urls)} • {round(time.time() - t0, 1)}s • last: {site}")
                             with worker_lock:
                                 snapshot = [{"Website": k, **v} for k, v in worker_status.items()]
@@ -4574,13 +4653,15 @@ elif page == "📧 Email Extraction":
                 st.session_state.email_df = result_df
                 try:
                     save_email_records_to_db(records, source_type="normal")
-                    _scfg = load_sheets_config()
-                    if _scfg.get("enabled") and not result_df.empty:
-                        _ok_s, _msg_s = sync_dataframe_to_google_sheets(result_df, _scfg.get("tab_emails", "Email_Extraction"), _scfg)
-                        if _ok_s:
-                            st.info(f"☁️ Google Sheets: {_msg_s}")
-                        else:
-                            st.caption(f"ℹ️ Google Sheets: {_msg_s}")
+                    if _em_scfg.get("enabled"):
+                        if _em_synced_count > 0:
+                            st.info(f"☁️ Google Sheets (Live Streaming): Synced {_em_synced_count} row(s) in real-time to tab '{_em_scfg.get('tab_emails', 'Email_Extraction')}'.")
+                        elif not result_df.empty:
+                            _ok_s, _msg_s = sync_dataframe_to_google_sheets(result_df, _em_scfg.get("tab_emails", "Email_Extraction"), _em_scfg)
+                            if _ok_s:
+                                st.info(f"☁️ Google Sheets: {_msg_s}")
+                            else:
+                                st.caption(f"ℹ️ Google Sheets: {_msg_s}")
                 except Exception:
                     pass
                 total_emails_found = int(result_df["Email Count"].sum()) if not result_df.empty else 0
