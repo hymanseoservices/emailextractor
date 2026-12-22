@@ -3473,6 +3473,7 @@ HIGH_PRIORITY_KEYWORDS = [
 ]
 
 def load_sheets_config() -> dict:
+    """Load local settings, then let Streamlit Cloud Secrets override them."""
     default_cfg = {
         "enabled": False,
         "sheet_id": "",
@@ -3482,12 +3483,29 @@ def load_sheets_config() -> dict:
         "tab_dead_recheck": "Dead_Sites_Recheck",
         "tab_backlinks": "Backlinks",
     }
+
+    # Local config remains supported for local desktop/development use.
     try:
         if os.path.exists(SHEETS_CONFIG_FILE):
             with open(SHEETS_CONFIG_FILE, "r", encoding="utf-8") as f:
                 default_cfg.update(json.load(f))
     except Exception:
         pass
+
+    # On Streamlit Cloud, credentials belong in App Settings > Secrets,
+    # never in the GitHub repository. Secrets take priority over local config.
+    try:
+        secrets_cfg = st.secrets.get("google_sheets", {})
+        if secrets_cfg:
+            cloud_cfg = dict(secrets_cfg)
+            service_account = cloud_cfg.get("service_account")
+            if service_account:
+                cloud_cfg["service_account_json"] = json.dumps(dict(service_account))
+            default_cfg.update(cloud_cfg)
+    except Exception:
+        # Streamlit Secrets may be unavailable during local development.
+        pass
+
     return default_cfg
 
 def save_sheets_config(cfg: dict):
