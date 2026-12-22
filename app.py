@@ -3843,7 +3843,6 @@ def append_row_to_sheet(worksheet, row_data: list, max_retries: int = 3) -> bool
             with _SHEET_LOCK:
                 worksheet.append_row(safe_row, value_input_option="USER_ENTERED")
                 time.sleep(1.0)  # Respect Google API rate limit (~60 req/min)
-            _set_sheet_last_error("")
             return True
         except Exception as exc:
             last_error = f"{type(exc).__name__}: {str(exc)[:220]}"
