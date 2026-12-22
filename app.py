@@ -6117,8 +6117,9 @@ elif page == "🗄️ Database & Sync":
         unsafe_allow_html=True,
     )
 
-    tab_lookup, tab_dead, tab_bl, tab_sheets = st.tabs([
+    tab_lookup, tab_backlinks, tab_dead, tab_bl, tab_sheets = st.tabs([
         "🔎 URL Lookup & Backup",
+        "🔗 Backlink Database",
         "🔄 Dead Sites Re-Check",
         "🚫 Blacklist Domains",
         "☁️ Google Sheets Sync",
@@ -6152,6 +6153,113 @@ elif page == "🗄️ Database & Sync":
                 if not all_em.empty:
                     st.dataframe(all_em, use_container_width=True, hide_index=True)
                     render_export_buttons(all_em, "master_email_database", "Master Email DB", key_prefix="dbl_all")
+
+    with tab_backlinks:
+        with st.container(border=True):
+            st.markdown("### 🔗 Permanent Backlink Database")
+            st.caption("Backlink Finder se save hone wale tamam records yahan alag manage aur export karein. Email database aur uske records is tab se separate rahenge.")
+
+            with sqlite3.connect(HISTORY_DB) as conn:
+                backlink_db_df = pd.read_sql_query(
+                    "SELECT id AS ID, backlink_url AS 'Backlink URL', "
+                    "root_domain AS 'Root Domain', anchor_text AS 'Anchor Text', "
+                    "source_article_url AS 'Source Article URL', link_type AS Type, "
+                    "target_domain AS 'Target Domain', article_title AS 'Article Title', "
+                    "context AS Context, scanned_at AS 'Scanned At' "
+                    "FROM backlink_results ORDER BY id DESC",
+                    conn,
+                )
+
+            if backlink_db_df.empty:
+                st.info("Abhi Backlink Database mein koi record save nahi hai. Backlink Finder run karne ke baad records yahan automatically show honge.")
+            else:
+                bm1, bm2, bm3, bm4 = st.columns(4)
+                bm1.metric("Total Backlinks", f"{len(backlink_db_df):,}")
+                bm2.metric("Unique Source Domains", f"{backlink_db_df['Root Domain'].nunique():,}")
+                bm3.metric("Unique Target Domains", f"{backlink_db_df['Target Domain'].replace('', pd.NA).nunique():,}")
+                bm4.metric("Dofollow Links", int(backlink_db_df["Type"].astype(str).str.contains("dofollow", case=False, na=False).sum()))
+
+                st.markdown("#### 🔎 Search & Filter Backlinks")
+                bf1, bf2 = st.columns([2, 1])
+                backlink_search = bf1.text_input(
+                    "Search URL, domain, anchor text, article or context",
+                    placeholder="Type any keyword or domain...",
+                    key="db_backlink_search",
+                )
+                link_types = sorted([x for x in backlink_db_df["Type"].dropna().astype(str).unique() if x.strip()])
+                selected_link_type = bf2.selectbox(
+                    "Link Type",
+                    ["All Types"] + link_types,
+                    key="db_backlink_type_filter",
+                )
+
+                bf3, bf4 = st.columns(2)
+                source_domains = sorted([x for x in backlink_db_df["Root Domain"].dropna().astype(str).unique() if x.strip()])
+                target_domains = sorted([x for x in backlink_db_df["Target Domain"].dropna().astype(str).unique() if x.strip()])
+                selected_source = bf3.selectbox("Source Domain", ["All Domains"] + source_domains, key="db_backlink_source_filter")
+                selected_target = bf4.selectbox("Target Domain", ["All Domains"] + target_domains, key="db_backlink_target_filter")
+
+                filtered_backlinks = backlink_db_df.copy()
+                if backlink_search.strip():
+                    search_cols = ["Backlink URL", "Root Domain", "Anchor Text", "Source Article URL", "Target Domain", "Article Title", "Context"]
+                    search_mask = pd.Series(False, index=filtered_backlinks.index)
+                    for col in search_cols:
+                        search_mask |= filtered_backlinks[col].fillna("").astype(str).str.contains(backlink_search.strip(), case=False, regex=False)
+                    filtered_backlinks = filtered_backlinks[search_mask]
+                if selected_link_type != "All Types":
+                    filtered_backlinks = filtered_backlinks[filtered_backlinks["Type"].astype(str) == selected_link_type]
+                if selected_source != "All Domains":
+                    filtered_backlinks = filtered_backlinks[filtered_backlinks["Root Domain"].astype(str) == selected_source]
+                if selected_target != "All Domains":
+                    filtered_backlinks = filtered_backlinks[filtered_backlinks["Target Domain"].astype(str) == selected_target]
+
+                st.caption(f"Showing {len(filtered_backlinks):,} of {len(backlink_db_df):,} saved backlink records.")
+                if not filtered_backlinks.empty:
+                    view_cols = st.columns([2, 1])
+                    sort_choice = view_cols[0].selectbox(
+                        "Sort Results",
+                        ["Newest First", "Oldest First", "Source Domain A–Z", "Target Domain A–Z"],
+                        key="db_backlink_sort",
+                    )
+                    display_limit = view_cols[1].selectbox(
+                        "Rows to Display",
+                        [100, 250, 500, 1000, "All"],
+                        index=1,
+                        key="db_backlink_limit",
+                    )
+                    if sort_choice == "Oldest First":
+                        filtered_backlinks = filtered_backlinks.sort_values("ID", ascending=True)
+                    elif sort_choice == "Source Domain A–Z":
+                        filtered_backlinks = filtered_backlinks.sort_values("Root Domain", kind="stable")
+                    elif sort_choice == "Target Domain A–Z":
+                        filtered_backlinks = filtered_backlinks.sort_values("Target Domain", kind="stable")
+                    if display_limit != "All":
+                        display_backlinks = filtered_backlinks.head(int(display_limit))
+                    else:
+                        display_backlinks = filtered_backlinks
+
+                    st.dataframe(display_backlinks.drop(columns=["ID"]), use_container_width=True, hide_index=True)
+                    render_export_buttons(
+                        filtered_backlinks.drop(columns=["ID"]),
+                        "backlink_database",
+                        "Backlink Database",
+                        key_prefix="db_backlinks",
+                    )
+
+                    if st.button("☁️ Sync Filtered Backlinks to Google Sheets", key="db_backlink_sync_btn", use_container_width=True):
+                        sync_cfg = load_sheets_config()
+                        sync_df = filtered_backlinks.drop(columns=["ID"]).copy()
+                        ok, sync_msg = sync_dataframe_to_google_sheets(
+                            sync_df,
+                            sync_cfg.get("tab_backlinks", "Backlinks"),
+                            sync_cfg,
+                        )
+                        if ok:
+                            st.success(sync_msg)
+                        else:
+                            st.warning(sync_msg)
+                else:
+                    st.warning("In filters ke mutabiq koi backlink record nahi mila.")
 
     with tab_dead:
         with st.container(border=True):
