@@ -5651,6 +5651,27 @@ elif page == "🧰 Email Filters":
                     f"{len(visible_records)} websites • {total_selected} selected emails • "
                     "Email ke exact cell par click karein. Green = selected • dobara click = unselect."
                 )
+                last_action = st.session_state.get("email_filter_last_action")
+                if st.button(
+                    "↶ Undo Last Selection",
+                    key="email_filter_undo_last_selection",
+                    disabled=not bool(last_action),
+                ):
+                    undo_site = last_action.get("site_key")
+                    undo_email = last_action.get("email")
+                    current = list(selection_state.get(undo_site, []))
+                    if last_action.get("was_selected"):
+                        if undo_email not in current:
+                            current.append(undo_email)
+                    else:
+                        current = [item for item in current if item != undo_email]
+                    selection_state[undo_site] = current
+                    st.session_state["email_filter_site_selected"] = selection_state
+                    st.session_state.pop("email_filter_last_action", None)
+                    st.session_state["email_filter_grid_nonce"] = int(
+                        st.session_state.get("email_filter_grid_nonce", 0)
+                    ) + 1
+                    st.rerun()
 
                 if not max_email_slots:
                     st.info("Is spreadsheet mein koi email available nahi hai.")
@@ -5664,14 +5685,18 @@ elif page == "🧰 Email Filters":
                     cell_lookup = {}
                     for row_idx, (rec, row_emails) in enumerate(zip(visible_records, row_email_lists)):
                         selected_now = _selected_for_site(rec)
+                        best_email_in_mode = any(
+                            rec["Best Email"] in rec["categories"].get(cat, [])
+                            for cat in visible_category_order
+                        ) if rec["Best Email"] else False
                         row_data = {
                             "#": row_idx + 1,
                             "Website": rec["Website URL"],
-                            "Best Email": rec["Best Email"] or "",
+                            "Best Email": rec["Best Email"] if best_email_in_mode else "",
                             "Type": "",
                             "Group": "",
                         }
-                        if rec["Best Email"]:
+                        if rec["Best Email"] and best_email_in_mode:
                             for cat in category_order:
                                 if rec["Best Email"] in rec["categories"].get(cat, []):
                                     row_data["Type"] = cat
@@ -5839,7 +5864,13 @@ elif page == "🧰 Email Filters":
                     if selected_cells:
                         hit = _cell_to_hit(selected_cells[0])
                         if hit and hit.get("email"):
+                            was_selected = hit["email"] in _selected_for_site(hit["rec"])
                             _toggle_site_email(hit["rec"], hit["email"])
+                            st.session_state["email_filter_last_action"] = {
+                                "site_key": _site_key(hit["rec"]),
+                                "email": hit["email"],
+                                "was_selected": was_selected,
+                            }
                             # Fresh widget key on the next rerun = no stale pink
                             # selection overlay and the user can immediately click
                             # another email (or the same one to unselect).
