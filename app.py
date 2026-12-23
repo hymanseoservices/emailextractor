@@ -5642,6 +5642,12 @@ elif page == "🧰 Email Filters":
                         add_email_crawl_blocklist(bridge_event.get("domain", ""))
                     elif event_type == "blocklist_remove":
                         remove_email_crawl_blocklist(bridge_event.get("domain", ""))
+                    elif event_type == "blocklist_add_many":
+                        for domain in bridge_event.get("domains", []) or []:
+                            add_email_crawl_blocklist(domain)
+                    elif event_type == "blocklist_remove_many":
+                        for domain in bridge_event.get("domains", []) or []:
+                            remove_email_crawl_blocklist(domain)
                     st.rerun()
 
             # Sorting: selected category rows first; all other row information moves with the row.
