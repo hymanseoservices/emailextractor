@@ -30,6 +30,7 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 import streamlit as st
 from email_spreadsheet import show_email_selector_ui
+from email_spreadsheet_bridge import load_email_filter_selections, save_email_filter_selections, show_email_filter_new_tab
 try:
     import dns.resolver as _dns_resolver
 except Exception:
@@ -5565,8 +5566,10 @@ elif page == "🧰 Email Filters":
         if not site_records:
             st.warning("Current/imported results mein selectable same-domain emails nahi milin. Billing, Privacy aur DPO addresses intentionally excluded hain.")
         else:
-            # Selection is persisted per website, so sorting/filtering never loses manual choices.
-            selection_state = st.session_state.setdefault("email_filter_site_selected", {})
+            # Load persisted selections once per Streamlit session; SQLite is the durable source.
+            if "email_filter_site_selected" not in st.session_state:
+                st.session_state["email_filter_site_selected"] = load_email_filter_selections(HISTORY_DB)
+            selection_state = st.session_state.get("email_filter_site_selected", {})
             if not isinstance(selection_state, dict):
                 selection_state = {}
                 st.session_state["email_filter_site_selected"] = selection_state
@@ -5588,6 +5591,58 @@ elif page == "🧰 Email Filters":
                     current.append(email_address)
                 selection_state[key] = current
                 st.session_state["email_filter_site_selected"] = selection_state
+                save_email_filter_selections(HISTORY_DB, selection_state)
+
+            # New browser-tab spreadsheet. Sorting/searching/cell selection run in the
+            # browser; only changed selections or blocklist actions return to Streamlit.
+            bridge_records = [
+                {
+                    "Website URL": rec["Website URL"],
+                    "Best Email": rec["Best Email"],
+                    "categories": rec["categories"],
+                }
+                for rec in site_records
+            ]
+            bridge_event = show_email_filter_new_tab(
+                bridge_records,
+                category_order,
+                selection_state,
+                get_email_crawl_blocklist(),
+                key="email_filter_new_tab",
+            )
+            if isinstance(bridge_event, dict):
+                event_id = str(bridge_event.get("event_id", ""))
+                if event_id and event_id != st.session_state.get("email_filter_bridge_last_event"):
+                    st.session_state["email_filter_bridge_last_event"] = event_id
+                    event_type = bridge_event.get("type")
+                    if event_type == "selections":
+                        incoming = bridge_event.get("selections", {})
+                        valid_sites = {_site_key(rec): rec for rec in site_records}
+                        clean_selection = {}
+                        if isinstance(incoming, dict):
+                            for site_key, emails in incoming.items():
+                                rec = valid_sites.get(str(site_key).strip().lower())
+                                if not rec:
+                                    continue
+                                valid_emails = {
+                                    email for cat in category_order
+                                    for email in rec["categories"].get(cat, [])
+                                }
+                                chosen = [
+                                    str(email).strip().lower()
+                                    for email in (emails or [])
+                                    if str(email).strip().lower() in valid_emails
+                                ]
+                                if chosen:
+                                    clean_selection[str(site_key).strip().lower()] = list(dict.fromkeys(chosen))
+                        selection_state = clean_selection
+                        st.session_state["email_filter_site_selected"] = selection_state
+                        save_email_filter_selections(HISTORY_DB, selection_state)
+                    elif event_type == "blocklist_add":
+                        add_email_crawl_blocklist(bridge_event.get("domain", ""))
+                    elif event_type == "blocklist_remove":
+                        remove_email_crawl_blocklist(bridge_event.get("domain", ""))
+                    st.rerun()
 
             # Sorting: selected category rows first; all other row information moves with the row.
             sort_options = [
@@ -5752,6 +5807,7 @@ elif page == "🧰 Email Filters":
                         current = [item for item in current if item != undo_email]
                     selection_state[undo_site] = current
                     st.session_state["email_filter_site_selected"] = selection_state
+                    save_email_filter_selections(HISTORY_DB, selection_state)
                     st.session_state.pop("email_filter_last_action", None)
                     st.session_state["email_filter_grid_nonce"] = int(
                         st.session_state.get("email_filter_grid_nonce", 0)
@@ -5764,6 +5820,7 @@ elif page == "🧰 Email Filters":
                     disabled=selected_visible_emails == 0,
                 ):
                     st.session_state["email_filter_site_selected"] = {}
+                    save_email_filter_selections(HISTORY_DB, {})
                     st.session_state.pop("email_filter_last_action", None)
                     st.session_state["email_filter_grid_nonce"] = int(
                         st.session_state.get("email_filter_grid_nonce", 0)
@@ -6090,6 +6147,7 @@ elif page == "🧰 Email Filters":
                 with exp4:
                     if st.button("🗑️ Clear All Selections", use_container_width=True, key="email_filter_clear_all_v2"):
                         st.session_state["email_filter_site_selected"] = {}
+                        save_email_filter_selections(HISTORY_DB, {})
                         st.rerun()
 
                 st.caption("TXT download mein sirf selected email addresses hain — URL, Site Type, Best Email ya koi aur material شامل نہیں ہے۔")
