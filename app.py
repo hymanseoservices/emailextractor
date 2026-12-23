@@ -4882,7 +4882,7 @@ elif page == "📧 Email Extraction":
         unsafe_allow_html=True,
     )
     with st.container(border=True):
-        tab1, tab2, tab3 = st.tabs(["🔗 From Backlinks (Session)", "📂 Upload URL File", "✍️ Manual URL Input"])
+        tab1, tab2, tab3, tab4 = st.tabs(["🔗 From Backlinks (Session)", "📂 Upload URL File", "✍️ Manual URL Input", "📊 Google Sheet Website Names"])
         urls, backlink_map = [], {}
         with tab1:
             if st.session_state.backlink_df is not None and not st.session_state.backlink_df.empty:
@@ -4921,6 +4921,27 @@ elif page == "📧 Email Extraction":
             manual_urls = st.text_area("Enter one website URL per line", height=160, placeholder="https://example.com\nhttps://example.org")
             if manual_urls.strip():
                 urls = parse_raw_url_list(manual_urls.splitlines())
+                backlink_map = {}        with tab4:
+            st.caption("Website_Targets tab ke Column A mein sirf names (jaise wikipedia, forbes) likhein. Tool doosre Google Sheet tabs mein URLs ko exact root-domain name se match karega.")
+            if st.button("🔎 Load & Match Website Targets", type="primary", use_container_width=True, key="em_load_sheet_website_targets"):
+                matched, unmatched, match_error = load_website_targets_from_google_sheet()
+                st.session_state["email_sheet_target_urls"] = matched
+                st.session_state["email_sheet_target_unmatched"] = unmatched
+                st.session_state["email_sheet_target_error"] = match_error or ""
+                st.session_state["email_sheet_targets_use"] = bool(matched)
+            sheet_target_urls = st.session_state.get("email_sheet_target_urls", [])
+            sheet_target_error = st.session_state.get("email_sheet_target_error", "")
+            if sheet_target_error:
+                st.info(sheet_target_error)
+            if sheet_target_urls:
+                st.success(str(len(sheet_target_urls)) + " matching URL(s) found in your Google Sheet.")
+                st.dataframe(pd.DataFrame({"Matched Website URL": sheet_target_urls}), use_container_width=True, hide_index=True)
+            unmatched_targets = st.session_state.get("email_sheet_target_unmatched", [])
+            if unmatched_targets:
+                st.warning("Matching URLs not found for: " + ", ".join(unmatched_targets))
+            use_sheet_targets = st.checkbox("Use matched Google Sheet URLs for this extraction", value=bool(st.session_state.get("email_sheet_targets_use", False)), key="email_sheet_targets_use_checkbox")
+            if use_sheet_targets and sheet_target_urls:
+                urls = sheet_target_urls[:]
                 backlink_map = {}
 
         o1, o2, o3 = st.columns(3)
