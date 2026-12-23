@@ -5858,20 +5858,17 @@ elif page == "🧰 Email Filters":
                             except Exception:
                                 pass
                             if row_i is None or col_name is None:
-                                coord = str(cell)
-                                if ":" in coord:
-                                    left, right = coord.split(":", 1)
+                                coord = str(cell).strip()
+                                # Streamlit selection cells commonly arrive as
+                                # zero-based "row,column" coordinates; older
+                                # variants may return "row:column-name".
+                                parts = re.split(r"[:,]", coord, maxsplit=1)
+                                if len(parts) == 2:
                                     try:
-                                        row_i = int(left)
+                                        row_i = int(parts[0].strip())
                                     except Exception:
                                         row_i = None
-                                    try:
-                                        col_i = int(right)
-                                        all_cols = list(sheet_df.columns)
-                                        if 0 <= col_i < len(all_cols):
-                                            col_name = all_cols[col_i]
-                                    except Exception:
-                                        col_name = right.strip()
+                                    col_name = parts[1].strip()
 
                         if row_i is None or col_name is None:
                             return None
@@ -5879,6 +5876,14 @@ elif page == "🧰 Email Filters":
                             row_i = int(row_i)
                         except Exception:
                             return None
+                        if isinstance(col_name, str) and col_name not in sheet_df.columns:
+                            try:
+                                col_i = int(col_name.strip())
+                                all_cols = list(sheet_df.columns)
+                                if 0 <= col_i < len(all_cols):
+                                    col_name = all_cols[col_i]
+                            except Exception:
+                                pass
                         return cell_lookup.get(f"{row_i}:{col_name}")
 
                     selected_cells = _get_selected_cells(event)
