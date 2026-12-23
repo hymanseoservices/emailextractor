@@ -4929,6 +4929,7 @@ elif page == "📧 Email Extraction":
                 st.session_state["email_sheet_target_unmatched"] = unmatched
                 st.session_state["email_sheet_target_error"] = match_error or ""
                 st.session_state["email_sheet_targets_use"] = bool(matched)
+                st.session_state["email_sheet_targets_use_checkbox"] = bool(matched)
             sheet_target_urls = st.session_state.get("email_sheet_target_urls", [])
             sheet_target_error = st.session_state.get("email_sheet_target_error", "")
             if sheet_target_error:
