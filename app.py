@@ -3607,6 +3607,10 @@ def init_master_db():
             reason TEXT DEFAULT 'User Blacklist',
             added_at TEXT NOT NULL
         )""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS email_crawl_blocklist (
+            domain TEXT PRIMARY KEY,
+            added_at TEXT NOT NULL
+        )""")
         now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         for d in DEFAULT_BLACKLIST_DOMAINS:
             conn.execute(
@@ -3642,7 +3646,41 @@ def remove_blacklisted_domain(domain: str):
         conn.execute("DELETE FROM blacklisted_domains WHERE domain = ?", (dom,))
         conn.commit()
 
-def is_blacklisted_url(url: str, blacklist: set = None) -> bool:
+def get_email_crawl_blocklist() -> list:
+    """Return the user's persistent Email Extraction crawl-skip domains."""
+    try:
+        with sqlite3.connect(HISTORY_DB) as conn:
+            rows = conn.execute(
+                "SELECT domain FROM email_crawl_blocklist ORDER BY domain"
+            ).fetchall()
+        return [str(row[0]).strip().lower() for row in rows if row and row[0]]
+    except Exception:
+        return []
+
+def add_email_crawl_blocklist(value: str):
+    """Save one normalized root domain for future Email Extraction runs."""
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    domain = get_root_domain(raw) or get_host(raw) or raw.lower()
+    domain = domain.strip().lower().lstrip(".")
+    if not domain or " " in domain or "." not in domain:
+        return ""
+    with sqlite3.connect(HISTORY_DB) as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO email_crawl_blocklist(domain, added_at) VALUES(?,?)",
+            (domain, datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
+        )
+        conn.commit()
+    return domain
+
+def remove_email_crawl_blocklist(domain: str):
+    dom = str(domain or "").strip().lower()
+    with sqlite3.connect(HISTORY_DB) as conn:
+        conn.execute("DELETE FROM email_crawl_blocklist WHERE domain = ?", (dom,))
+        conn.commit()
+
+def is_blacklisted_url(url: str, blacklist: set = None):
     bl = blacklist if blacklist is not None else get_blacklisted_domains()
     rd = get_root_domain(url)
     host = get_host(url)
@@ -4872,6 +4910,45 @@ elif page == "📧 Email Extraction":
             "Ek site mein 10 se 40 second lag sakte hain."
         )
 
+        # Persistent user-managed crawl blocklist. Saved domains are suggested
+        # and selected by default; the user can deselect any domain or select all.
+        saved_crawl_domains = get_email_crawl_blocklist()
+        if "email_crawl_blocklist_selected" not in st.session_state:
+            st.session_state["email_crawl_blocklist_selected"] = list(saved_crawl_domains)
+        else:
+            current_selected = st.session_state.get("email_crawl_blocklist_selected", [])
+            st.session_state["email_crawl_blocklist_selected"] = [
+                d for d in current_selected if d in saved_crawl_domains
+            ]
+        with st.container(border=True):
+            st.markdown("#### 🚫 Saved Domain Blocklist")
+            st.caption(
+                "Saved domains next time bhi yahan available rahenge. Selected domains ko crawl queue mein bhejne se pehle skip kiya jayega."
+            )
+            blc1, blc2 = st.columns([1, 3])
+            skip_blocklisted_sites = blc1.checkbox(
+                "Enable Blocklist (default ON)", value=True, key="email_crawl_blocklist_enabled"
+            )
+            if blc2.button(
+                "☑️ Select All Blocklist Domains",
+                use_container_width=True,
+                key="email_crawl_blocklist_select_all",
+                disabled=not saved_crawl_domains,
+            ):
+                st.session_state["email_crawl_blocklist_selected"] = list(saved_crawl_domains)
+                st.rerun()
+            selected_crawl_domains = st.multiselect(
+                "Domains to skip in this scan",
+                options=saved_crawl_domains,
+                default=st.session_state["email_crawl_blocklist_selected"],
+                key="email_crawl_blocklist_selected",
+                placeholder="No saved domains yet — add them from Email Filters",
+            )
+            if saved_crawl_domains:
+                st.caption(f"{len(saved_crawl_domains)} saved domain(s) • {len(selected_crawl_domains)} selected for skipping")
+            else:
+                st.info("Abhi custom crawl blocklist empty hai. Email Filters page se domains add kar sakte hain.")
+
         if st.button("🐢 Start Deep Email Extraction", type="primary", use_container_width=True):
             if dedupe_root:
                 seen, uniq = set(), []
@@ -4881,6 +4958,25 @@ elif page == "📧 Email Extraction":
                         seen.add(rd)
                         uniq.append(u)
                 urls = uniq
+
+            # Skip blocked root domains before any worker is submitted.
+            blocked_for_run = set(
+                st.session_state.get("email_crawl_blocklist_selected", [])
+                if st.session_state.get("email_crawl_blocklist_enabled", True)
+                else []
+            )
+            skipped_blocked_urls = [
+                u for u in urls if (get_root_domain(u) or get_host(u) or "").lower() in blocked_for_run
+            ]
+            if blocked_for_run:
+                urls = [
+                    u for u in urls
+                    if (get_root_domain(u) or get_host(u) or "").lower() not in blocked_for_run
+                ]
+                if skipped_blocked_urls:
+                    st.info(
+                        f"🚫 Blocklist ne {len(skipped_blocked_urls)} website(s) ko crawl se pehle skip kar diya."
+                    )
             if not urls:
                 st.error("Please upload a URL file or enter valid URLs.")
             else:
@@ -5139,11 +5235,66 @@ elif page == "🧰 Email Filters":
         <div class="page-header-wrap">
             <div class="eyebrow">EMAIL FILTER • MANUAL SELECTION • SORTING</div>
             <h2 class="page-main-title">🧰 Email Filters &amp; Selection</h2>
-            <p class="page-sub-desc">Website-wise email table: kisi bhi category ki email manually select karein, selected emails ko row-wise organize karein, sort karein, aur sirf selected emails export/download karein.</p>
+            <p class="page-sub-desc">Professional email spreadsheet: har email cell ko independently select karein, domain-matched aur external emails filter karein, saved crawl blocklist manage karein, aur selected emails export karein.</p>
         </div>
         """,
         unsafe_allow_html=True,
     )
+
+    # Persistent Email Extraction crawl blocklist management.
+    with st.container(border=True):
+        st.markdown("### 🚫 Website Crawl Blocklist")
+        st.caption(
+            "Yahan add kiye gaye domains Email Extraction mein next time suggestion ke taur par rahenge. "
+            "Wahan blocklist default ON hoti hai; aap individual domains ya Select All choose kar sakte hain."
+        )
+        bl_add_col, bl_btn_col = st.columns([3, 1])
+        new_crawl_domain = bl_add_col.text_input(
+            "Add website / domain",
+            placeholder="example.com or https://example.com",
+            key="email_filter_add_crawl_block_domain",
+        )
+        if bl_btn_col.button(
+            "➕ Save Domain",
+            type="primary",
+            use_container_width=True,
+            key="email_filter_add_crawl_block_domain_btn",
+        ):
+            saved_domain = add_email_crawl_blocklist(new_crawl_domain)
+            if saved_domain:
+                selected_now = st.session_state.get("email_crawl_blocklist_selected", [])
+                if saved_domain not in selected_now:
+                    st.session_state["email_crawl_blocklist_selected"] = list(selected_now) + [saved_domain]
+                st.success(f"{saved_domain} saved to the persistent crawl blocklist.")
+                st.rerun()
+            else:
+                st.warning("Valid website/domain enter karein.")
+        saved_crawl_domains = get_email_crawl_blocklist()
+        if saved_crawl_domains:
+            st.caption(f"{len(saved_crawl_domains)} saved domain(s)")
+            remove_domain = st.selectbox(
+                "Remove a saved domain",
+                [""] + saved_crawl_domains,
+                key="email_filter_remove_crawl_block_domain",
+            )
+            if st.button(
+                "🗑️ Remove Domain",
+                key="email_filter_remove_crawl_block_domain_btn",
+                disabled=not bool(remove_domain),
+            ):
+                remove_email_crawl_blocklist(remove_domain)
+                st.session_state["email_crawl_blocklist_selected"] = [
+                    d for d in st.session_state.get("email_crawl_blocklist_selected", [])
+                    if d != remove_domain
+                ]
+                st.rerun()
+            st.dataframe(
+                pd.DataFrame({"Saved Crawl Blocklist Domains": saved_crawl_domains}),
+                use_container_width=True,
+                hide_index=True,
+            )
+        else:
+            st.info("No custom crawl-blocked domains saved yet.")
 
     # Blue Import control — existing import logic remains unchanged.
     st.markdown("""<style>
@@ -5187,8 +5338,29 @@ elif page == "🧰 Email Filters":
     else:
         # Keep the category order stable. Marketing is intentionally included in
         # the same selectable/high-priority flow as the other outreach roles.
-        category_order = ["Admin", "Info", "Sales", "Marketing", "Names", "Support", "Other"]
+        category_order = [
+            "Admin", "Info", "Sales", "Marketing", "Names", "Support", "Other",
+            "Gmail / Free Mail", "Other Domain",
+        ]
         category_priority = {cat: i for i, cat in enumerate(category_order)}
+
+        st.markdown("### 📬 Email Domain Filters")
+        domain_filter_mode = st.radio(
+            "Choose which email groups to show",
+            [
+                "Both (Same Domain First)",
+                "Only Domain Matched",
+                "Only Other Domain",
+            ],
+            horizontal=True,
+            key="email_filter_domain_mode",
+        )
+        if domain_filter_mode == "Only Domain Matched":
+            visible_category_order = category_order[:7]
+        elif domain_filter_mode == "Only Other Domain":
+            visible_category_order = ["Gmail / Free Mail", "Other Domain"]
+        else:
+            visible_category_order = category_order
 
         def _split_emails(value):
             if value is None or (isinstance(value, float) and pd.isna(value)):
@@ -5206,7 +5378,8 @@ elif page == "🧰 Email Filters":
             except ValueError:
                 return None
             if site_root and get_root_domain(email_domain) != site_root:
-                return None
+                group = v21_classify(email_address, site_root)[1]
+                return group if group in ("Gmail / Free Mail", "Other Domain") else "Other Domain"
             local_base = local.split("+", 1)[0]
             tokens = [x for x in re.split(r"[._-]+", local_base) if x]
             first = tokens[0] if tokens else local_base
@@ -5269,6 +5442,8 @@ elif page == "🧰 Email Filters":
                 "Names": "Names Emails (Same Domain)",
                 "Other": "Other Role Emails (Same Domain)",
                 "Support": "Support Emails (Same Domain)",
+                "Gmail / Free Mail": "Gmail / Free Mail Emails",
+                "Other Domain": "Other Domain Emails",
             }
             for cat, col in col_map.items():
                 for email_address in _split_emails(source_row.get(col, "")):
@@ -5340,7 +5515,10 @@ elif page == "🧰 Email Filters":
                 st.session_state["email_filter_site_selected"] = selection_state
 
             # Sorting: selected category rows first; all other row information moves with the row.
-            sort_options = ["Default Order", "Info", "Admin", "Sales", "Marketing", "Names", "Support", "Other", "Best Email"]
+            sort_options = [
+                "Default Order", "Info", "Admin", "Sales", "Marketing", "Names",
+                "Support", "Other", "Gmail / Free Mail", "Other Domain", "Best Email",
+            ]
             sort_choice = st.selectbox(
                 "🔃 Sort / Priority Order",
                 sort_options,
@@ -5461,7 +5639,7 @@ elif page == "🧰 Email Filters":
                 for rec in visible_records:
                     row_emails = []
                     seen_row = set()
-                    for cat in category_order:
+                    for cat in visible_category_order:
                         for email_address in rec["categories"].get(cat, []):
                             if email_address not in seen_row:
                                 seen_row.add(email_address)
@@ -5497,7 +5675,11 @@ elif page == "🧰 Email Filters":
                             for cat in category_order:
                                 if rec["Best Email"] in rec["categories"].get(cat, []):
                                     row_data["Type"] = cat
-                                    row_data["Group"] = "Same Domain"
+                                    row_data["Group"] = (
+                                        "Same Domain"
+                                        if cat not in ("Gmail / Free Mail", "Other Domain")
+                                        else cat
+                                    )
                                     break
                             cell_lookup[f"{row_idx}:Best Email"] = {"email": rec["Best Email"], "rec": rec}
 
@@ -5662,7 +5844,9 @@ elif page == "🧰 Email Filters":
                             # selection overlay and the user can immediately click
                             # another email (or the same one to unselect).
                             st.session_state["email_filter_grid_nonce"] = grid_nonce + 1
-                            st.rerun()
+                            # on_select="rerun" already schedules this render.
+                            # Avoid a second explicit rerun, which caused a visible
+                            # delay between consecutive email-cell clicks.
 
                 st.caption(
                     "↔ Left/right scroll • ↕ Up/down scroll • har column ki width data ke mutabiq • "
