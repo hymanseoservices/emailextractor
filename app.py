@@ -3827,6 +3827,59 @@ def lookup_url_in_db(query_url: str):
         )
     return email_df, bl_df
 
+def load_website_targets_from_google_sheet(cfg: dict = None):
+    """Read Website_Targets column A and match names against URL cells in other tabs."""
+    c = cfg or load_sheets_config()
+    sheet_id = str(c.get("sheet_id") or "").strip()
+    sa_raw = str(c.get("service_account_json") or "").strip()
+    if not sheet_id or not sa_raw:
+        return [], [], "Google Sheet ID aur Service Account JSON Settings mein required hain."
+    try:
+        import gspread
+        creds_dict = json.loads(sa_raw) if sa_raw.startswith("{") else None
+        gc = gspread.service_account_from_dict(creds_dict) if creds_dict is not None else gspread.service_account(filename=sa_raw)
+        sh = gc.open_by_key(sheet_id)
+        try:
+            target_ws = sh.worksheet("Website_Targets")
+        except Exception:
+            target_ws = sh.add_worksheet(title="Website_Targets", rows=1000, cols=5)
+            target_ws.append_row(["Website Name"])
+            return [], [], "Website_Targets tab create ho gaya. Column A mein names add karke dobara Load & Match karein."
+        names = [str(x).strip() for x in target_ws.col_values(1) if str(x).strip() and str(x).strip().lower() not in ("website name", "website", "domain", "name")]
+        if not names:
+            return [], [], "Website_Targets ke Column A mein website names add karein."
+        inventory = []
+        for ws in sh.worksheets():
+            if ws.title == "Website_Targets":
+                continue
+            try:
+                for row in ws.get_all_values():
+                    for cell in row:
+                        value = str(cell or "").strip()
+                        if not value or " " in value or "@" in value or "." not in value:
+                            continue
+                        host = get_host(value)
+                        if host and "." in host:
+                            normalized = ensure_url(value)
+                            if normalized:
+                                inventory.append(normalized)
+            except Exception:
+                continue
+        inventory = list(dict.fromkeys(inventory))
+        matched, unmatched = [], []
+        for name in names:
+            name_host = get_host(name)
+            target_root = get_root_domain(name) if "." in name_host else ""
+            token = re.sub(r"[^a-z0-9]", "", (target_root or name_host or name).split(".")[0].lower())
+            hits = [u for u in inventory if (target_root and get_root_domain(u) == target_root) or (token and re.sub(r"[^a-z0-9]", "", get_root_domain(u).split(".")[0].lower()) == token)]
+            if hits:
+                matched.extend(hits)
+            else:
+                unmatched.append(name)
+        return list(dict.fromkeys(matched)), unmatched, ""
+    except Exception as exc:
+        return [], [], "Google Sheets read failed: " + type(exc).__name__ + ": " + str(exc)[:220]
+
 def sync_dataframe_to_google_sheets(df: pd.DataFrame, tab_name: str, cfg: dict = None) -> tuple[bool, str]:
     """Append DataFrame rows to Google Sheets using Service Account JSON (gspread) if configured."""
     if df is None or df.empty:
