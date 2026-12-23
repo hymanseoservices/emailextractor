@@ -4921,7 +4921,8 @@ elif page == "📧 Email Extraction":
             manual_urls = st.text_area("Enter one website URL per line", height=160, placeholder="https://example.com\nhttps://example.org")
             if manual_urls.strip():
                 urls = parse_raw_url_list(manual_urls.splitlines())
-                backlink_map = {}        with tab4:
+                backlink_map = {}
+        with tab4:
             st.caption("Website_Targets tab ke Column A mein sirf names (jaise wikipedia, forbes) likhein. Tool doosre Google Sheet tabs mein URLs ko exact root-domain name se match karega.")
             if st.button("🔎 Load & Match Website Targets", type="primary", use_container_width=True, key="em_load_sheet_website_targets"):
                 matched, unmatched, match_error = load_website_targets_from_google_sheet()
