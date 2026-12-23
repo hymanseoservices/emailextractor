@@ -5646,15 +5646,25 @@ elif page == "🧰 Email Filters":
                     row_email_lists.append(row_emails)
                     max_email_slots = max(max_email_slots, len(row_emails))
 
-                st.caption(
-                    f"{len(visible_records)} websites • {total_selected} selected emails • "
-                    "Email ke exact cell par click karein. Green = selected • dobara click = unselect."
+                total_visible_emails = sum(len(items) for items in row_email_lists)
+                selected_visible_emails = sum(
+                    len(_selected_for_site(rec)) for rec in visible_records
                 )
+                metric_cols = st.columns(3)
+                metric_cols[0].metric("Websites", f"{len(visible_records):,}")
+                metric_cols[1].metric("Available Emails", f"{total_visible_emails:,}")
+                metric_cols[2].metric("Selected Emails", f"{selected_visible_emails:,}")
+                st.caption(
+                    "Email ke exact cell par click karein. Green = selected • dobara click = unselect. "
+                    "Puri row select nahi hoti."
+                )
+                action_cols = st.columns(2)
                 last_action = st.session_state.get("email_filter_last_action")
-                if st.button(
+                if action_cols[0].button(
                     "↶ Undo Last Selection",
                     key="email_filter_undo_last_selection",
                     disabled=not bool(last_action),
+                    use_container_width=True,
                 ):
                     undo_site = last_action.get("site_key")
                     undo_email = last_action.get("email")
@@ -5666,6 +5676,18 @@ elif page == "🧰 Email Filters":
                         current = [item for item in current if item != undo_email]
                     selection_state[undo_site] = current
                     st.session_state["email_filter_site_selected"] = selection_state
+                    st.session_state.pop("email_filter_last_action", None)
+                    st.session_state["email_filter_grid_nonce"] = int(
+                        st.session_state.get("email_filter_grid_nonce", 0)
+                    ) + 1
+                    st.rerun()
+                if action_cols[1].button(
+                    "🗑️ Clear All Selections",
+                    key="email_filter_dialog_clear_all",
+                    use_container_width=True,
+                    disabled=selected_visible_emails == 0,
+                ):
+                    st.session_state["email_filter_site_selected"] = {}
                     st.session_state.pop("email_filter_last_action", None)
                     st.session_state["email_filter_grid_nonce"] = int(
                         st.session_state.get("email_filter_grid_nonce", 0)
