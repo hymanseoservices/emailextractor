@@ -4940,7 +4940,6 @@ elif page == "📧 Email Extraction":
             selected_crawl_domains = st.multiselect(
                 "Domains to skip in this scan",
                 options=saved_crawl_domains,
-                default=st.session_state["email_crawl_blocklist_selected"],
                 key="email_crawl_blocklist_selected",
                 placeholder="No saved domains yet — add them from Email Filters",
             )
