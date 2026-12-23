@@ -4172,7 +4172,7 @@ if page == "🔗 Backlink Finder":
                                 ph_msg.caption(f"Last scanned: `{article}`")
                                 progress.progress(max(1, int(100 * index / len(chosen))), text=f"{index}/{len(chosen)} done | {len(backlink_rows)} backlinks")
 
-                        saved_cnt = master_db.save_backlinks_to_db(backlink_rows, default_category_url=cur_cat_url, page_map=page_map)
+                        saved_cnt = save_backlinks_to_db(backlink_rows)
                         st.session_state.article_df = pd.DataFrame({"Article URL": chosen})
                         st.session_state.backlink_df = pd.DataFrame(backlink_rows, columns=BACKLINK_COLUMNS)
                         st.session_state.backlink_verification_df = None
@@ -4408,7 +4408,7 @@ if page == "🔗 Backlink Finder":
                                 ui_u["last"].caption(f"Last: `{art_u}`")
                                 progress.progress(max(1, int(100 * index / len(all_selected_article_urls))), text=f"Overall: {index}/{len(all_selected_article_urls)} articles | {len(backlink_rows)} backlinks")
 
-                        saved_cnt = master_db.save_backlinks_to_db(backlink_rows)
+                        saved_cnt = save_backlinks_to_db(backlink_rows)
                         chosen_only = [art_u for _, art_u in all_selected_article_urls]
                         st.session_state.article_df = pd.DataFrame({"Article URL": chosen_only})
                         bl_cols = BACKLINK_COLUMNS + (["Source Category URL"] if any("Source Category URL" in r for r in backlink_rows) else [])
