@@ -1,7 +1,7 @@
 <!doctype html>
 <html><head><meta charset="utf-8"><style>
 *{box-sizing:border-box}body{margin:0;background:#071426;color:#e8f2ff;font:13px Inter,Arial,sans-serif}.shell{padding:12px;background:#071426}.launch{display:flex;align-items:center;gap:12px;padding:12px 15px;border:1px solid #24476c;border-radius:10px;background:#0b1c33}.launch button,.btn{cursor:pointer;background:linear-gradient(135deg,#0879c9,#075b96);color:#fff;border:1px solid #1682c4;border-radius:7px;padding:10px 14px;font-weight:700}.launch small{color:#9db7d4}.launch button:hover,.btn:hover{filter:brightness(1.15)}
-</style></head><body><div class="shell"><div class="launch"><button id="open">↗ Open Email Spreadsheet in New Tab</button><small>Keep this app tab open for automatic SQLite sync.</small></div></div>
+</style></head><body><div id="spreadsheet-host" style="width:100%;min-height:900px;background:#071426"></div>
 <script>
 (function(){
  let latest=null,child=null;
@@ -18,7 +18,7 @@
 <div class="layout"><section class="panel"><div class="panel-title">Email Results</div><div class="meta" id="meta"></div><div class="grid" id="grid"></div><div id="blview" class="hidden"></div></section>
 <aside class="panel"><div class="panel-title">🚫 Blacklist Manager</div><div class="side"><h3>Add domain to blocklist</h3><input id="newdomain" placeholder="example.com"><button class="primary" id="adddomain">＋ Add Domain</button><div class="hint">Blocked domains are saved in SQLite and skipped during future email extraction when the blocklist is enabled.</div><hr style="border-color:#24476c;margin:14px 0"><h3>Saved Blocklist <span id="blcount"></span></h3><button id="selectall" style="width:100%;margin-bottom:8px">Select All Blocklist Domains</button><div class="domain-list" id="domainlist"></div></div></aside></div>
 <script>const D=__DATA__;let rows=D.records||[],cats=D.categories||[],sel=D.selections||{},blocked=D.blocklist||[],mode="Both (Same Domain First)",category="All Emails",q="";const $=x=>document.getElementById(x);const esc=s=>String(s||"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));const site=r=>String(r["Website URL"]||"").trim().toLowerCase();const host=s=>{try{return new URL(/^https?:\/\//i.test(s)?s:"https://"+s).hostname.toLowerCase().replace(/^www\\./,"")}catch(e){return String(s||"").toLowerCase().replace(/^www\\./,"").split("/")[0]}};const suffixes=["co.uk","org.uk","ac.uk","gov.uk","com.pk","net.pk","org.pk","edu.pk","gov.pk","com.au","net.au","org.au","co.in","net.in","org.in","com.br","com.cn","co.jp","co.kr","com.sg","com.my","com.tr","com.sa","co.za","com.mx","com.ar","com.ng","com.bd","com.ph","com.vn","com.eg","com.ua"];function root(h){let p=host(h).split(".").filter(Boolean);if(p.length<2)return p.join(".");let two=p.slice(-2).join(".");return p.length>=3&&suffixes.includes(two)?p.slice(-3).join("."):two}function isMatched(r,email){let eh=String(email||"").split("@").pop().toLowerCase();if(!eh||eh===email)return false;let sh=root(site(r)),er=root(eh);return sh===er||host(eh)===host(site(r))}function emails(r,c){return (r.categories&&r.categories[c])||[]}function allEmails(r){return cats.flatMap(c=>emails(r,c))}function count(r){return allEmails(r).length}
-function emit(type,extra){if(window.opener)window.opener.postMessage({source:"email-filter-spreadsheet",event:Object.assign({event_id:Date.now().toString(36)+Math.random().toString(36).slice(2),type:type},extra||{})},"*")}let syncTimer=null;function queueSelections(){clearTimeout(syncTimer);syncTimer=setTimeout(()=>emit("selections",{selections:sel}),700)}
+function emit(type,extra){window.parent.postMessage({source:"email-filter-spreadsheet",event:Object.assign({event_id:Date.now().toString(36)+Math.random().toString(36).slice(2),type:type},extra||{})},"*") }let syncTimer=null;function queueSelections(){clearTimeout(syncTimer);syncTimer=setTimeout(()=>emit("selections",{selections:sel}),700)}
 function renderModes(){let ms=["Both (Same Domain First)","Only Domain Matched","Only Other Domain"];$("modes").innerHTML=ms.map(m=>'<button data-mode="'+esc(m)+'" class="'+(m===mode?"active":"")+'">'+esc(m)+'</button>').join("");$("modes").querySelectorAll("button").forEach(b=>b.onclick=()=>{mode=b.dataset.mode;render()})}
 function renderTabs(){let ts=["All Emails"].concat(cats);$("tabs").innerHTML=ts.map(t=>'<button data-cat="'+esc(t)+'" class="'+(t===category?"active":"")+'">'+esc(t)+'</button>').join("");$("tabs").querySelectorAll("button").forEach(b=>b.onclick=()=>{category=b.dataset.cat;render()})}
 let selectedBlocked=new Set();function renderBlocklist(){blocked=[...new Set(blocked.map(x=>String(x).toLowerCase()))].sort();selectedBlocked=new Set([...selectedBlocked].filter(x=>blocked.includes(x)));$("blcount").textContent="("+blocked.length+")";$("domainlist").innerHTML=blocked.length?blocked.map(d=>'<div class="domain-row"><label><input type="checkbox" data-pick="'+esc(d)+'" '+(selectedBlocked.has(d)?"checked":"")+'> '+esc(d)+'</label><button class="danger" data-rm="'+esc(d)+'">Remove</button></div>').join():'<div class="empty">No blocked domains saved.</div>';$("domainlist").querySelectorAll("[data-pick]").forEach(b=>b.onchange=()=>{b.checked?selectedBlocked.add(b.dataset.pick):selectedBlocked.delete(b.dataset.pick)});$("domainlist").querySelectorAll("[data-rm]").forEach(b=>b.onclick=()=>{let d=b.dataset.rm;blocked=blocked.filter(x=>x!==d);selectedBlocked.delete(d);emit("blocklist_remove",{domain:d});renderBlocklist()});$("selectall").textContent=selectedBlocked.size===blocked.length&&blocked.length?"Unselect All Blocklist Domains":"Select All Blocklist Domains"}
@@ -27,8 +27,27 @@ $("q").oninput=e=>{q=e.target.value;render()};$("sort").onchange=render;$("clear
 window.addEventListener("message",e=>{if(e.data&&e.data.source==="email-filter-parent"&&e.data.data){let d=e.data.data;rows=d.records||rows;cats=d.categories||cats;sel=d.selections||sel;blocked=d.blocklist||blocked;render()}});render();<\/script></body></html>\`;
   return html.replace("__DATA__",json);
  }
- window.addEventListener("message",e=>{const d=e.data;if(d&&d.type==="streamlit:render"&&d.args){latest=d.args;if(child&&!child.closed)child.postMessage({source:"email-filter-parent",data:latest},"*")}if(d&&d.source==="email-filter-spreadsheet"&&d.event&&e.source===child)send(d.event)});
- window.parent.postMessage({type:"streamlit:componentReady",apiVersion:1},"*");window.parent.postMessage({type:"streamlit:setFrameHeight",height:76},"*");
- document.getElementById("open").onclick=()=>{if(!latest)return;child=window.open("about:blank","_blank");if(!child){alert("Allow pop-ups for this site and try again.");return}child.document.open();child.document.write(pageHtml(latest));child.document.close()};
+ let view=null;
+ window.addEventListener("message",e=>{
+   const d=e.data;
+   if(d&&d.type==="streamlit:render"&&d.args){
+     latest=d.args;
+     if(!view){
+       view=document.createElement("iframe");
+       view.title="Email Filter Spreadsheet";
+       view.style.cssText="display:block;width:100%;height:900px;border:0;background:#071426";
+       document.getElementById("spreadsheet-host").replaceChildren(view);
+       view.srcdoc=pageHtml(latest);
+       window.parent.postMessage({type:"streamlit:setFrameHeight",height:930},"*");
+     } else if(view.contentWindow){
+       view.contentWindow.postMessage({source:"email-filter-parent",data:latest},"*");
+     }
+   }
+   if(d&&d.source==="email-filter-spreadsheet"&&d.event&&view&&e.source===view.contentWindow){
+     send(d.event);
+   }
+ });
+ window.parent.postMessage({type:"streamlit:componentReady",apiVersion:1},"*");
+ window.parent.postMessage({type:"streamlit:setFrameHeight",height:930},"*");
 })();
 </script></body></html>
