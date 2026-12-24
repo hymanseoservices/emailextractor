@@ -48,7 +48,17 @@ st.set_page_config(
 )
 
 import subprocess, sys
+import streamlit as st
 
+st.set_page_config(
+    page_title="My App",
+    layout="wide",
+    menu_items={
+        'Get Help': None,
+        'Report a bug': None,
+        'About': None
+    }
+)
 @st.cache_resource
 def _ensure_playwright_chromium():
     if os.environ.get("STREAMLIT_SHARING_MODE") or os.path.exists("/mount/src"):
