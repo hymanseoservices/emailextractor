@@ -1,0 +1,251 @@
+"""
+Run this script in the same folder as your 'app (1).py' file:
+    python apply_updates.py
+
+It will create a clean, updated 'app.py' with:
+1. email_spreadsheet_bridge import removed
+2. Email Filters sidebar item & page removed
+3. Exact domain matching fixed in lookup_url_in_db
+4. Two new DB-only tabs added in Database & Sync:
+   - Backlink Finder (From DB)
+   - Email Extraction (From DB)
+All existing working crawler/finder functions remain 100% untouched.
+"""
+
+import os
+import re
+
+SRC = "app (1).py" if os.path.exists("app (1).py") else "app.py"
+DST = "app.py"
+
+with open(SRC, "r", encoding="utf-8") as f:
+    code = f.read()
+
+# 1. Remove email_spreadsheet_bridge import
+code = code.replace(
+    "from email_spreadsheet_bridge import load_email_filter_selections, save_email_filter_selections, show_email_filter_new_tab\n",
+    ""
+)
+
+# 2. Replace lookup_url_in_db and add new DB helper functions
+old_lookup_pattern = re.compile(
+    r"def lookup_url_in_db\(query_url: str\):.*?return email_df, bl_df",
+    re.DOTALL
+)
+
+new_db_funcs = """def _normalize_domain_key(raw: str) -> str:
+    if not raw:
+        return ""
+    val = str(raw).strip().lower()
+    if "@" in val and "://" not in val:
+        val = val.split("@")[-1]
+    if "://" in val:
+        parsed = urlparse(val)
+        host = parsed.hostname or ""
+    else:
+        host = val.split("/")[0].split("?")[0].split("#")[0].split(":")[0]
+    host = host.strip(".")
+    if host.startswith("www."):
+        host = host[4:]
+    return host
+
+def lookup_url_in_db(query_url: str):
+    q_raw = str(query_url or "").strip().lower()
+    if not q_raw:
+        return pd.DataFrame(), pd.DataFrame()
+    dom_key = _normalize_domain_key(q_raw)
+    root_key = get_root_domain(dom_key) or dom_key
+    with sqlite3.connect(HISTORY_DB) as conn:
+        email_df = pd.read_sql_query(
+            """SELECT url AS Website, root_domain AS 'Root Domain', site_status AS 'Site Status',
+                      site_type AS 'Site Type', quality AS Quality, status AS Status,
+                      best_email AS 'Best Email', same_domain_emails AS 'Same Domain Emails',
+                      gmail_emails AS 'Gmail / Free Mail', other_domain_emails AS 'Other Domain Emails',
+                      email_count AS 'Email Count', source_type AS Source, scanned_at AS 'Scanned At'
+               FROM email_results
+               WHERE LOWER(TRIM(root_domain)) = ?
+                  OR LOWER(TRIM(root_domain)) = ?
+                  OR LOWER(url) LIKE ?
+               ORDER BY id DESC""",
+            conn, params=(root_key, dom_key, f"%://{dom_key}%"),
+        )
+        bl_df = pd.read_sql_query(
+            """SELECT backlink_url AS 'Backlink URL', root_domain AS 'Root Domain',
+                      anchor_text AS 'Anchor Text', source_article_url AS 'Source Article URL',
+                      link_type AS Type, scanned_at AS 'Scanned At'
+               FROM backlink_results
+               WHERE LOWER(TRIM(root_domain)) = ?
+                  OR LOWER(TRIM(root_domain)) = ?
+                  OR LOWER(source_article_url) LIKE ?
+               ORDER BY id DESC""",
+            conn, params=(root_key, dom_key, f"%://{dom_key}%"),
+        )
+    return email_df, bl_df
+
+def backlink_discovery_from_db(site_or_url: str, max_pages: int = 10, dedup_mode: str = "Unique Backlink URLs Only"):
+    dom_key = _normalize_domain_key(site_or_url)
+    root_key = get_root_domain(dom_key) or dom_key
+    if not root_key:
+        return pd.DataFrame(), {"raw_matches": 0, "unique_backlinks": 0, "duplicates_removed": 0, "unique_domains": 0}
+    limit_rows = max(1, int(max_pages)) * 50
+    with sqlite3.connect(HISTORY_DB) as conn:
+        df = pd.read_sql_query(
+            """SELECT backlink_url AS 'Backlink URL', root_domain AS 'Root Domain',
+                      anchor_text AS 'Anchor Text', source_article_url AS 'Source Article URL',
+                      link_type AS Type, target_domain AS 'Target Domain',
+                      article_title AS 'Article Title', context AS Context, scanned_at AS 'Scanned At'
+               FROM backlink_results
+               WHERE LOWER(TRIM(root_domain)) = ?
+                  OR LOWER(TRIM(target_domain)) = ?
+                  OR LOWER(source_article_url) LIKE ?
+                  OR LOWER(backlink_url) LIKE ?
+               ORDER BY id DESC
+               LIMIT ?""",
+            conn,
+            params=(root_key, dom_key, f"%://{dom_key}%", f"%://{dom_key}%", limit_rows),
+        )
+    raw_matches = len(df)
+    if df.empty:
+        return df, {"raw_matches": 0, "unique_backlinks": 0, "duplicates_removed": 0, "unique_domains": 0}
+    if dedup_mode == "Unique Backlink URLs Only":
+        df = df.drop_duplicates(subset=["Backlink URL"]).reset_index(drop=True)
+    elif dedup_mode == "One per Root Domain":
+        df = df.drop_duplicates(subset=["Root Domain"]).reset_index(drop=True)
+    summary = {
+        "raw_matches": raw_matches,
+        "unique_backlinks": len(df),
+        "duplicates_removed": raw_matches - len(df),
+        "unique_domains": int(df["Root Domain"].nunique()),
+    }
+    return df, summary
+
+def email_extraction_from_db(urls_or_domains: list):
+    clean_roots = list(dict.fromkeys(
+        (get_root_domain(_normalize_domain_key(u)) or _normalize_domain_key(u))
+        for u in urls_or_domains if str(u or "").strip()
+    ))
+    if not clean_roots:
+        return pd.DataFrame()
+    placeholders = ",".join("?" for _ in clean_roots)
+    with sqlite3.connect(HISTORY_DB) as conn:
+        df = pd.read_sql_query(
+            f"""SELECT url AS Website, root_domain AS 'Root Domain', site_status AS 'Site Status',
+                       site_type AS 'Site Type', quality AS Quality, status AS Status,
+                       best_email AS 'Best Email', best_email_group AS 'Best Email Group',
+                       same_domain_emails AS 'Same Domain Emails', gmail_emails AS 'Gmail / Free Mail',
+                       other_domain_emails AS 'Other Domain Emails', email_count AS 'Email Count',
+                       pages_scanned AS 'Pages Scanned', scanned_at AS 'Scanned At'
+                FROM email_results
+                WHERE LOWER(TRIM(root_domain)) IN ({placeholders})
+                ORDER BY id DESC""",
+            conn,
+            params=tuple(clean_roots),
+        )
+    return df.drop_duplicates(subset=["Root Domain"]).reset_index(drop=True) if not df.empty else df"""
+
+code, count = old_lookup_pattern.subn(new_db_funcs, code, count=1)
+print(f"Replaced lookup_url_in_db: {count}")
+
+# 3. Remove Email Filters from sidebar nav_items
+code = code.replace('        ("🧰 Email Filters", "🧰  Email Filters"),\n', '')
+
+# 4. Remove entire Email Filters page block
+ef_pattern = re.compile(
+    r'# =+\n# 19D-1\. PAGE: EMAIL FILTERS.*?elif page == "🛡️ Toxic Backlink Audit":',
+    re.DOTALL
+)
+code, ef_cnt = ef_pattern.subn('elif page == "🛡️ Toxic Backlink Audit":', code, count=1)
+print(f"Removed Email Filters page block: {ef_cnt}")
+
+# 5. Add the two new tabs in Database & Sync
+old_tabs = """    tab_lookup, tab_backlinks, tab_dead, tab_bl, tab_sheets = st.tabs([
+        "🔎 URL Lookup & Backup",
+        "🔗 Backlink Database",
+        "🔄 Dead Sites Re-Check",
+        "🚫 Blacklist Domains",
+        "☁️ Google Sheets Sync",
+    ])"""
+
+new_tabs = """    tab_lookup, tab_backlinks, tab_db_bf, tab_db_em, tab_dead, tab_bl, tab_sheets = st.tabs([
+        "🔎 URL Lookup & Backup",
+        "🔗 Backlink Database",
+        "🧭 Backlink Finder (From DB)",
+        "📧 Email Extraction (From DB)",
+        "🔄 Dead Sites Re-Check",
+        "🚫 Blacklist Domains",
+        "☁️ Google Sheets Sync",
+    ])"""
+
+if old_tabs in code:
+    code = code.replace(old_tabs, new_tabs, 1)
+    print("Updated Database & Sync tabs.")
+
+new_tab_bodies = """    with tab_db_bf:
+        with st.container(border=True):
+            st.markdown("### 🧭 Backlink Finder (From Permanent SQLite DB)")
+            st.caption("دوبارہ کراول کیے بغیر صرف اپنے ڈیٹا بیس میں محفوظ بیک لنکس سے رزلٹ نکالیں اور ڈپلیکیٹس ہٹائیں۔")
+            dbf1, dbf2, dbf3 = st.columns([2, 1, 1.5])
+            db_bf_site = dbf1.text_input("Site URL / Root Domain", placeholder="e.g. oumi.ai", key="db_bf_site")
+            db_bf_pages = dbf2.number_input("Max Pages (50 rows/page)", min_value=1, max_value=100, value=10, key="db_bf_pages")
+            db_bf_dedup = dbf3.selectbox(
+                "Duplicate Handling",
+                ["Unique Backlink URLs Only", "One per Root Domain", "All Backlink Records"],
+                key="db_bf_dedup",
+            )
+            if st.button("🔎 Run Backlink Finder (From DB)", type="primary", use_container_width=True, key="db_bf_run"):
+                if not db_bf_site.strip():
+                    st.error("Please enter a site URL or domain.")
+                else:
+                    df_res, sm = backlink_discovery_from_db(db_bf_site.strip(), int(db_bf_pages), db_bf_dedup)
+                    st.session_state["db_bf_res_df"] = df_res
+                    st.session_state["db_bf_res_sm"] = sm
+            if st.session_state.get("db_bf_res_df") is not None:
+                df_res = st.session_state["db_bf_res_df"]
+                sm = st.session_state.get("db_bf_res_sm", {})
+                k1, k2, k3, k4 = st.columns(4)
+                k1.metric("Raw DB Matches", sm.get("raw_matches", 0))
+                k2.metric("Unique Backlinks", sm.get("unique_backlinks", 0))
+                k3.metric("Duplicates Removed", sm.get("duplicates_removed", 0))
+                k4.metric("Unique Domains", sm.get("unique_domains", 0))
+                if not df_res.empty:
+                    st.dataframe(df_res, use_container_width=True, hide_index=True)
+                    render_export_buttons(df_res, "db_backlink_finder_results", "DB Backlink Finder", key_prefix="db_bf_exp")
+                else:
+                    st.info("Is domain ke liye Database mein koi backlink nahi mila.")
+
+    with tab_db_em:
+        with st.container(border=True):
+            st.markdown("### 📧 Email Extraction (From Permanent SQLite DB)")
+            st.caption("دوبارہ ویب سائٹس سکین کیے بغیر صرف ڈیٹا بیس سے محفوظ ای میلز نکالیں۔")
+            db_em_raw = st.text_area(
+                "Enter URLs or Domains (one per line)",
+                height=140,
+                placeholder="oumi.ai\nexample.com",
+                key="db_em_raw",
+            )
+            if st.button("📧 Extract Emails (From DB)", type="primary", use_container_width=True, key="db_em_run"):
+                targets = [line.strip() for line in db_em_raw.splitlines() if line.strip()]
+                if not targets:
+                    st.error("Please enter at least one URL or domain.")
+                else:
+                    df_em = email_extraction_from_db(targets)
+                    st.session_state["db_em_res_df"] = df_em
+            if st.session_state.get("db_em_res_df") is not None:
+                df_em = st.session_state["db_em_res_df"]
+                if not df_em.empty:
+                    st.success(f"Found {len(df_em)} matching site(s) in Database.")
+                    st.dataframe(df_em, use_container_width=True, hide_index=True)
+                    render_export_buttons(df_em, "db_email_extraction_results", "DB Email Extraction", key_prefix="db_em_exp")
+                else:
+                    st.info("In domains ke liye Database mein koi email record nahi mila.")
+
+    with tab_dead:"""
+
+if "    with tab_dead:" in code:
+    code = code.replace("    with tab_dead:", new_tab_bodies, 1)
+    print("Inserted new DB tabs.")
+
+with open(DST, "w", encoding="utf-8") as f:
+    f.write(code)
+
+print(f"SUCCESS: Updated code saved to {DST}")
