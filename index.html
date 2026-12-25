@@ -480,14 +480,15 @@
         </div>
       </div>
 
-      <!-- Step 2: Article Selection Table -->
+      <!-- Step 2: Article Selection / Real Results Table -->
       <div class="glass-card p-5 space-y-4">
         <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div>
-            <h3 class="text-sm font-bold flex items-center gap-2"><span class="w-6 h-6 rounded-lg bg-emerald-500/20 text-emerald-400 flex items-center justify-center text-xs font-mono">2</span> Article Selection (<span id="selected-articles-count" class="text-emerald-400 font-mono">4</span> / 5 Selected)</h3>
-            <p class="text-xs mt-0.5" style="color: var(--text-secondary);">Only real article body links are included; headers, sidebars, and nav menus are skipped.</p>
+            <h3 class="text-sm font-bold flex items-center gap-2"><span class="w-6 h-6 rounded-lg bg-emerald-500/20 text-emerald-400 flex items-center justify-center text-xs font-mono">2</span> Live Results &amp; Article Selection (<span id="selected-articles-count" class="text-emerald-400 font-mono">4</span> / 5 Selected)</h3>
+            <p id="results-meta" class="text-xs mt-0.5" style="color: var(--text-secondary);">Only real article body links are included; headers, sidebars, and nav menus are skipped.</p>
           </div>
           <div class="flex flex-wrap gap-2">
+            <button onclick="loadLatestResults()" class="btn-ghost text-xs text-emerald-400 border-emerald-500/40">🔄 Load Real Results</button>
             <button onclick="toggleAllArticles(true)" class="btn-ghost text-xs">✅ Select All</button>
             <button onclick="toggleAllArticles(false)" class="btn-ghost text-xs">⬜ Deselect All</button>
           </div>
@@ -498,10 +499,10 @@
             <thead>
               <tr>
                 <th class="w-10">Pick</th>
-                <th class="w-16">Page</th>
-                <th>Article Title</th>
-                <th>Article URL</th>
-                <th class="w-28">Est. Links</th>
+                <th class="w-16">#</th>
+                <th>Domain / Title</th>
+                <th>URL / Details</th>
+                <th class="w-32">Status / Type</th>
               </tr>
             </thead>
             <tbody id="articles-tbody">
@@ -514,28 +515,28 @@
               </tr>
               <tr>
                 <td><input type="checkbox" class="article-cb accent-emerald-500 w-4 h-4 cursor-pointer" checked onchange="updateArticleCount()" /></td>
-                <td class="font-mono text-xs">1</td>
+                <td class="font-mono text-xs">2</td>
                 <td class="font-semibold">How AI Risk Engines Are Lowering Global Chargeback Rates</td>
                 <td class="font-mono text-xs text-cyan-400">https://techbullion.com/ai-risk-engines-chargebacks/</td>
                 <td><span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-400">DoFollow (3)</span></td>
               </tr>
               <tr>
                 <td><input type="checkbox" class="article-cb accent-emerald-500 w-4 h-4 cursor-pointer" checked onchange="updateArticleCount()" /></td>
-                <td class="font-mono text-xs">2</td>
+                <td class="font-mono text-xs">3</td>
                 <td class="font-semibold">Enterprise Treasury Automation: A Complete Founder's Playbook</td>
                 <td class="font-mono text-xs text-cyan-400">https://techbullion.com/enterprise-treasury-automation/</td>
                 <td><span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/15 text-amber-400">Mixed (5)</span></td>
               </tr>
               <tr>
                 <td><input type="checkbox" class="article-cb accent-emerald-500 w-4 h-4 cursor-pointer" checked onchange="updateArticleCount()" /></td>
-                <td class="font-mono text-xs">2</td>
+                <td class="font-mono text-xs">4</td>
                 <td class="font-semibold">Cross-Border B2B Settlements Explained for Modern Marketplaces</td>
                 <td class="font-mono text-xs text-cyan-400">https://techbullion.com/cross-border-b2b-settlements/</td>
                 <td><span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-400">DoFollow (2)</span></td>
               </tr>
               <tr>
                 <td><input type="checkbox" class="article-cb accent-emerald-500 w-4 h-4 cursor-pointer" onchange="updateArticleCount()" /></td>
-                <td class="font-mono text-xs">3</td>
+                <td class="font-mono text-xs">5</td>
                 <td class="font-semibold">Embedded Lending APIs: Compliance Checklist for Startups</td>
                 <td class="font-mono text-xs text-cyan-400">https://techbullion.com/embedded-lending-apis-checklist/</td>
                 <td><span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-500/20 text-slate-400">NoFollow (1)</span></td>
@@ -553,7 +554,7 @@
           <div class="flex flex-wrap gap-2">
             <button onclick="showToast('📊 Downloading extracted_backlinks.xlsx (Preview)')" class="px-3.5 py-2 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition-colors cursor-pointer">📊 Excel (.xlsx)</button>
             <button onclick="showToast('📝 Downloading extracted_backlinks.txt (Preview)')" class="px-3.5 py-2 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition-colors cursor-pointer">📝 Notepad (.txt)</button>
-            <button onclick="showToast('📄 Downloading extracted_backlinks.csv (Preview)')" class="px-3.5 py-2 rounded-lg text-xs font-semibold bg-cyan-600 hover:bg-cyan-500 text-white transition-colors cursor-pointer">📄 CSV (.csv)</button>
+            <button onclick="downloadLatestCSV()" class="px-3.5 py-2 rounded-lg text-xs font-semibold bg-cyan-600 hover:bg-cyan-500 text-white transition-colors cursor-pointer">📄 Real CSV (.csv)</button>
           </div>
         </div>
       </div>
@@ -761,13 +762,12 @@
         <div class="glass-card p-5 flex flex-col justify-between gap-4">
           <div>
             <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-400">Backlink Finder</span>
-            <h3 class="text-base font-bold mt-2">TechBullion Fintech Crawl</h3>
-            <p class="text-xs mt-1" style="color: var(--text-secondary);">142 extracted backlinks • 68 unique domains • Dec 26, 2026</p>
+            <h3 class="text-base font-bold mt-2">Latest GitHub Crawl Report</h3>
+            <p class="text-xs mt-1" style="color: var(--text-secondary);">Live output from results/latest.json &amp; results/latest.csv</p>
           </div>
           <div class="flex flex-wrap gap-2">
-            <button onclick="showToast('📊 Downloading techbullion_backlinks.xlsx')" class="btn-ghost text-xs">Excel</button>
-            <button onclick="showToast('📝 Downloading techbullion_backlinks.txt')" class="btn-ghost text-xs">TXT</button>
-            <button onclick="showToast('📄 Downloading techbullion_backlinks.csv')" class="btn-ghost text-xs">CSV</button>
+            <button onclick="loadLatestResults()" class="btn-ghost text-xs text-emerald-400">Load Table</button>
+            <button onclick="downloadLatestCSV()" class="btn-ghost text-xs">CSV</button>
           </div>
         </div>
 
@@ -1003,6 +1003,76 @@
         <td><span class="px-2 py-0.5 rounded-full text-[11px] font-semibold ${badgeClass}">${status}</span></td>
       `;
       tbody.prepend(tr);
+    }
+
+    // Load Real Results from results/latest.json
+    async function loadLatestResults() {
+      const owner = (localStorage.getItem('gh_owner') || 'hymanseoservices').trim();
+      const repo  = (localStorage.getItem('gh_repo')  || 'emailextractor').trim();
+      const rawUrl = `https://raw.githubusercontent.com/${owner}/${repo}/main/results/latest.json?t=${Date.now()}`;
+
+      showToast('🔄 Loading latest results from GitHub...');
+      try {
+        const res = await fetch(rawUrl);
+        if (!res.ok) {
+          showToast('⚠️ results/latest.json nahi mili (Actions run check karein).', true);
+          return;
+        }
+        const payload = await res.json();
+        const tbody = document.getElementById('articles-tbody');
+        const metaEl = document.getElementById('results-meta');
+
+        if (metaEl) {
+          metaEl.textContent = `Task: ${payload.task || 'crawl'} • Updated: ${payload.updated_at || '—'} • Items: ${(payload.data || []).length}`;
+        }
+
+        if (tbody && Array.isArray(payload.data) && payload.data.length > 0) {
+          tbody.innerHTML = payload.data.map((row, idx) => {
+            let titleCol = row.target_domain || row.website || row.url || '—';
+            let urlCol = '—';
+            let badgeCol = row.type || row.status || 'Live';
+
+            if (row.total_pages !== undefined) {
+              titleCol = 'Pagination Detected';
+              urlCol = `${row.url} — Total Pages: ${row.total_pages}`;
+              badgeCol = `HTTP ${row.status || 200}`;
+              const toInput = document.getElementById('bf-to-page');
+              if (toInput && Number(row.total_pages) > 0) toInput.value = row.total_pages;
+            } else if (row.backlink_url) {
+              urlCol = row.backlink_url;
+            } else if (Array.isArray(row.emails)) {
+              urlCol = row.emails.length ? row.emails.join(', ') : 'No emails found';
+            } else if (row.source_url) {
+              urlCol = row.source_url;
+            }
+
+            return `
+              <tr>
+                <td><input type="checkbox" class="article-cb accent-emerald-500 w-4 h-4 cursor-pointer" checked onchange="updateArticleCount()" /></td>
+                <td class="font-mono text-xs">${idx + 1}</td>
+                <td class="font-semibold">${titleCol}</td>
+                <td class="font-mono text-xs text-cyan-400 break-all">${urlCol}</td>
+                <td><span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-400">${badgeCol}</span></td>
+              </tr>
+            `;
+          }).join('');
+          updateArticleCount();
+          showToast(`✅ ${payload.data.length} real items loaded (${payload.updated_at})!`);
+        } else {
+          showToast('ℹ️ latest.json khali hai (0 items extracted).', true);
+        }
+      } catch (err) {
+        showToast('❌ Error loading results: ' + err.message, true);
+      }
+    }
+
+    // Download Real CSV from GitHub
+    function downloadLatestCSV() {
+      const owner = (localStorage.getItem('gh_owner') || 'hymanseoservices').trim();
+      const repo  = (localStorage.getItem('gh_repo')  || 'emailextractor').trim();
+      const csvUrl = `https://raw.githubusercontent.com/${owner}/${repo}/main/results/latest.csv?t=${Date.now()}`;
+      window.open(csvUrl, '_blank');
+      showToast('📄 Opening latest.csv from GitHub...');
     }
 
     // Real GitHub Actions workflow_dispatch Trigger
@@ -1242,8 +1312,9 @@
       }, 3200);
     }
 
-    // Initialize saved settings on page load
+    // Initialize saved settings & load real results on page load
     loadGitHubSettings();
+    loadLatestResults();
   </script>
 </body>
 </html>
