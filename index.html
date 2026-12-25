@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SEO Smart Crawler V23.1 — Emerald Cloud Suite</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root {
+      --bg-main: #0b1120;
+      --bg-sidebar: #070c17;
+      --bg-card: #111827;
+      --border: #1e293b;
+      --text-main: #f8fafc;
+      --text-muted: #94a3b8;
+      --accent: #10b981;
+      --accent-hover: #059669;
+      --input-bg: #0f172a;
+      --pill-bg: rgba(16, 185, 129, 0.14);
+      --pill-text: #34d399;
+    }
+    html[data-theme="light"] {
+      --bg-main: #f1f5f9;
+      --bg-sidebar: #ffffff;
+      --bg-card: #ffffff;
+      --border: #cbd5e1;
+      --text-main: #0f172a;
+      --text-muted: #475569;
+      --accent: #059669;
+      --accent-hover: #047857;
+      --input-bg: #f8fafc;
+      --pill-bg: rgba(16, 185, 129, 0.12);
+      --pill-text: #047857;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: var(--bg-main);
+      color: var(--text-main);
+      transition: background 0.2s, color 0.2s;
+    }
+    code, pre { font-family: 'JetBrains Mono', monospace; }
+    .sidebar {
+      width: 268px;
+      background: var(--bg-sidebar);
+      border-right: 1px solid var(--border);
+      height: 100vh;
+      position: fixed;
+      top: 0;
+      left: 0;
+      overflow-y: auto;
+      padding: 18px 14px;
+      z-index: 30;
+    }
+    .main-area {
+      margin-left: 268px;
+      padding: 22px 28px 60px;
+      max-width: 1480px;
+    }
+    .nav-btn {
+      width: 100%;
+      text-align: left;
+      padding: 10px 12px;
+      border-radius: 10px;
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--text-muted);
+      background: transparent;
+      border: 1px solid transparent;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 4px;
+      transition: all 0.15s ease;
+    }
+    .nav-btn:hover { background: var(--pill-bg); color: var(--text-main); }
+    .nav-btn.active {
+      background: linear-gradient(90deg, #059669 0%, #10b981 100%);
+      color: #ffffff !important;
+      font-weight: 600;
+      box-shadow: 0 4px 14px rgba(16, 185, 129, 0.28);
+    }
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+      margin-bottom: 18px;
+    }
+    .hero-card {
+      border-radius: 16px;
+      padding: 22px 26px;
+      margin-bottom: 20px;
+      background: linear-gradient(120deg, rgba(16,185,129,0.16) 0%, rgba(15,23,42,0.5) 60%, rgba(6,182,212,0.10) 100%);
+      border: 1px solid rgba(16, 185, 129, 0.35);
+    }
+    .chip {
+      display: inline-block;
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--pill-bg);
+      color: var(--pill-text);
+      border: 1px solid rgba(16, 185, 129, 0.3);
+    }
+    .input-field, .textarea-field, .select-field {
+      width: 100%;
+      background: var(--input-bg);
+      border: 1px solid var(--border);
+      color: var(--text-main);
+      border-radius: 9px;
+      padding: 9px 12px;
+      font-size: 13.5px;
+      outline: none;
+    }
+    .input-field:focus, .textarea-field:focus, .select-field:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.2);
+    }
+    .btn-primary {
+      background: linear-gradient(95deg, #059669 0%, #10b981 100%);
+      color: #fff;
+      font-weight: 600;
+      font-size: 13.5px;
+      padding: 10px 18px;
+      border-radius: 10px;
+      border: none;
+      cursor: pointer;
+      transition: transform 0.12s, box-shadow 0.15s;
+    }
+    .btn-primary:hover { transform: translateY(-1px); box-shadow: 0 6px 18px rgba(16, 185, 129, 0.32); }
+    .btn-secondary {
+      background: var(--input-bg);
+      color: var(--text-main);
+      border: 1px solid var(--border);
+      font-weight: 600;
+      font-size: 13px;
+      padding: 8px 14px;
+      border-radius: 9px;
+      cursor: pointer;
+    }
+    .btn-secondary:hover { border-color: var(--accent); }
+    .metric-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+    }
+    .metric-label { font-size: 12px; color: var(--text-muted); font-weight: 500; }
+    .metric-val { font-size: 24px; font-weight: 800; color: var(--accent); margin-top: 2px; }
+    .page-view { display: none; }
+    .page-view.active { display: block; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { padding: 10px 12px; border-bottom: 1px solid var(--border); text-align: left; }
+    th { background: var(--input-bg); font-weight: 700; color: var(--text-muted); }
+    .email-cell { cursor: pointer; border-radius: 6px; padding: 6px 10px; transition: background 0.15s; }
+    .email-cell:hover { background: rgba(16, 185, 129, 0.14); }
+    .email-cell.selected { background: #10b981 !important; color: #ffffff !important; font-weight: 700; }
+    @media (max-width: 900px) {
+      .sidebar { position: relative; width: 100%; height: auto; }
+      .main-area { margin-left: 0; padding: 16px; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- SIDEBAR -->
+  <aside class="sidebar">
+    <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px;">
+      <span style="font-size:22px;">🚀</span>
+      <div>
+        <div style="font-size:16px;font-weight:800;line-height:1.2;">SEO Smart Crawler</div>
+        <span style="background:linear-gradient(90deg,#059669,#10b981);color:#fff;font-size:10px;font-weight:700;padding:1px 6px;border-radius:5px;">V23.1</span>
+      </div>
+    </div>
+    <div class="chip" style="margin-bottom:14px;">∞ Unlimited • Emerald Suite</div>
+
+    <nav id="sidebar-nav">
+      <button class="nav-btn active" onclick="showPage('backlink', this)">🔗 Backlink Finder</button>
+      <button class="nav-btn" onclick="showPage('unique', this)">🌐 Unique Domain Finder</button>
+      <button class="nav-btn" onclick="showPage('email', this)">📧 Email Extraction</button>
+      <button class="nav-btn" onclick="showPage('emailfilter', this)">🧰 Email Filters</button>
+      <button class="nav-btn" onclick="showPage('reports', this)">📊 Reports Center</button>
+      <button class="nav-btn" onclick="showPage('history', this)">🕒 Scan History</button>
+      <button class="nav-btn" onclick="showPage('database', this)">🗄️ Database &amp; Sync</button>
+      <button class="nav-btn" onclick="showPage('settings', this)">⚙️ Settings</button>
+    </nav>
+
+    <hr style="border-color:var(--border);margin:14px 0;">
+    <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--text-muted);margin-bottom:8px;">Theme</div>
+    <div style="display:flex;gap:8px;margin-bottom:14px;">
+      <button class="btn-secondary" style="flex:1;" onclick="setTheme('dark')">🌙 Emerald Dark</button>
+      <button class="btn-secondary" style="flex:1;" onclick="setTheme('light')">☀️ Daylight</button>
+    </div>
+
+    <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--text-muted);margin-bottom:6px;">Crawler Controls</div>
+    <label style="font-size:12.5px;display:block;margin-bottom:4px;">Request delay: <strong id="delay-val">0.5</strong>s</label>
+    <input type="range" min="0.1" max="5.0" step="0.1" value="0.5" style="width:100%;margin-bottom:10px;" oninput="document.getElementById('delay-val').innerText=this.value">
+    <label style="font-size:12.5px;display:flex;align-items:center;gap:8px;cursor:pointer;">
+      <input type="checkbox" id="toggle-playwright"> JavaScript fallback (Playwright)
+    </label>
+  </aside>
+
+  <!-- MAIN CONTENT -->
+  <main class="main-area">
+    <div class="hero-card">
+      <div style="font-size:11px;font-weight:700;letter-spacing:0.14em;color:var(--accent);margin-bottom:4px;">SEO SMART CRAWLER • V23.1</div>
+      <div style="font-size:23px;font-weight:800;letter-spacing:-0.4px;">Backlink Discovery &amp; Deep Email Extraction Suite</div>
+      <div style="font-size:13.5px;color:var(--text-muted);margin-top:4px;">GitHub Actions cloud backend control panel — clean, fast aur browser-friendly interface.</div>
+    </div>
+
+    <!-- 1. BACKLINK FINDER -->
+    <section id="page-backlink" class="page-view active">
+      <h2 style="font-size:21px;font-weight:800;margin-bottom:12px;">🔗 Backlink Finder</h2>
+      <div class="card">
+        <div style="display:flex;gap:10px;margin-bottom:12px;">
+          <input class="input-field" id="bf-url" type="text" placeholder="https://techbullion.com/category/fintech/">
+          <button class="btn-primary" style="white-space:nowrap;" onclick="notify('Detecting total pages via GitHub Actions...')">🔎 Detect Pages</button>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin-bottom:12px;">
+          <div><label style="font-size:12px;">From Page</label><input class="input-field" type="number" value="1" min="1"></div>
+          <div><label style="font-size:12px;">To Page</label><input class="input-field" type="number" value="3" min="1"></div>
+          <div><label style="font-size:12px;">Parallel Workers</label><input class="input-field" type="number" value="6" min="1" max="12"></div>
+        </div>
+        <button class="btn-primary" style="width:100%;" onclick="triggerGitHubAction('backlink_extract')">🔥 Extract Backlinks from Selected Articles</button>
+      </div>
+    </section>
+
+    <!-- 2. UNIQUE DOMAIN FINDER -->
+    <section id="page-unique" class="page-view">
+      <h2 style="font-size:21px;font-weight:800;margin-bottom:12px;">🌐 Unique Domain Finder</h2>
+      <div class="card">
+        <textarea class="textarea-field" rows="6" placeholder="Paste backlink URLs (one per line)..."></textarea>
+        <button class="btn-primary" style="width:100%;margin-top:12px;" onclick="notify('Grouping URLs by root domain...')">🧭 Analyze &amp; Group Unique Domains</button>
+      </div>
+    </section>
+
+    <!-- 3. EMAIL EXTRACTION -->
+    <section id="page-email" class="page-view">
+      <h2 style="font-size:21px;font-weight:800;margin-bottom:12px;">📧 Deep Email Extraction</h2>
+      <div class="card">
+        <textarea class="textarea-field" rows="5" placeholder="https://example.com&#10;https://example.org"></textarea>
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:12px 0;">
+          <label style="font-size:13px;display:flex;align-items:center;gap:6px;"><input type="checkbox" checked> Deep scan (Contact/About/Terms)</label>
+          <div><label style="font-size:12px;">Max pages/site</label><input class="input-field" type="number" value="25"></div>
+          <div><label style="font-size:12px;">Workers (slow = 2–3)</label><input class="input-field" type="number" value="3" min="1" max="10"></div>
+        </div>
+        <button class="btn-primary" style="width:100%;" onclick="triggerGitHubAction('email_extract')">🐢 Start Deep Email Extraction</button>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:12px;">
+        <div class="metric-card"><div class="metric-label">Websites</div><div class="metric-val">0</div></div>
+        <div class="metric-card"><div class="metric-label">Same Domain</div><div class="metric-val">0</div></div>
+        <div class="metric-card"><div class="metric-label">Gmail / Free</div><div class="metric-val">0</div></div>
+        <div class="metric-card"><div class="metric-label">Other Domain</div><div class="metric-val">0</div></div>
+      </div>
+    </section>
+
+    <!-- 4. EMAIL FILTERS (CLICKABLE CELLS) -->
+    <section id="page-emailfilter" class="page-view">
+      <h2 style="font-size:21px;font-weight:800;margin-bottom:12px;">🧰 Email Filters &amp; Selection</h2>
+      <div class="card">
+        <p style="font-size:13px;color:var(--text-muted);margin-bottom:12px;">Kisi bhi email cell par click kar ke select/unselect karein (Green = Selected). Selected: <strong id="sel-count" style="color:var(--accent);">0</strong></p>
+        <table>
+          <thead><tr><th>Website</th><th>Same Domain</th><th>Gmail / Free</th><th>Other Domain</th></tr></thead>
+          <tbody>
+            <tr>
+              <td>example.com</td>
+              <td><span class="email-cell" onclick="toggleCell(this)">info@example.com</span></td>
+              <td><span class="email-cell" onclick="toggleCell(this)">example.team@gmail.com</span></td>
+              <td><span class="email-cell" onclick="toggleCell(this)">editor@partner.org</span></td>
+            </tr>
+            <tr>
+              <td>technews.io</td>
+              <td><span class="email-cell" onclick="toggleCell(this)">sales@technews.io</span></td>
+              <td>—</td>
+              <td><span class="email-cell" onclick="toggleCell(this)">media@agency.com</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 5. REPORTS CENTER -->
+    <section id="page-reports" class="page-view">
+      <h2 style="font-size:21px;font-weight:800;margin-bottom:12px;">📊 Reports Center</h2>
+      <div class="card"><p style="color:var(--text-muted);">Completed scans ki Excel (.xlsx), CSV aur Notepad (.txt) reports yahan milengi.</p></div>
+    </section>
+
+    <!-- 6. SCAN HISTORY -->
+    <section id="page-history" class="page-view">
+      <h2 style="font-size:21px;font-weight:800;margin-bottom:12px;">🕒 Scan History</h2>
+      <div class="card"><table><thead><tr><th>Time</th><th>Tool</th><th>Target</th><th>Status</th></tr></thead><tbody><tr><td colspan="4" style="color:var(--text-muted);text-align:center;">No scans yet.</td></tr></tbody></table></div>
+    </section>
+
+    <!-- 7. DATABASE & SYNC -->
+    <section id="page-database" class="page-view">
+      <h2 style="font-size:21px;font-weight:800;margin-bottom:12px;">🗄️ Database &amp; Sync</h2>
+      <div class="card">
+        <label style="font-size:13px;font-weight:600;">Google Sheet ID</label>
+        <input class="input-field" placeholder="Spreadsheet ID" style="margin:6px 0 12px;">
+        <button class="btn-primary" onclick="notify('Google Sheets settings saved!')">💾 Save Sheets Sync</button>
+      </div>
+    </section>
+
+    <!-- 8. SETTINGS -->
+    <section id="page-settings" class="page-view">
+      <h2 style="font-size:21px;font-weight:800;margin-bottom:12px;">⚙️ Settings &amp; GitHub Connection</h2>
+      <div class="card">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">
+          <div><label style="font-size:12px;">GitHub Owner</label><input class="input-field" id="gh-owner" value="hymanseoservices"></div>
+          <div><label style="font-size:12px;">Repository</label><input class="input-field" id="gh-repo" value="emailextractor"></div>
+        </div>
+        <div style="margin-bottom:12px;">
+          <label style="font-size:12px;">GitHub Personal Access Token (PAT)</label>
+          <input class="input-field" id="gh-token" type="password" placeholder="ghp_xxxxxxxxxxxx">
+        </div>
+        <button class="btn-primary" onclick="saveGH()">💾 Save GitHub Connection</button>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" style="position:fixed;bottom:22px;right:22px;background:#059669;color:#fff;padding:12px 18px;border-radius:10px;font-size:13px;font-weight:600;display:none;z-index:50;box-shadow:0 10px 25px rgba(0,0,0,0.35);"></div>
+
+  <script>
+    function showPage(id, btn) {
+      document.querySelectorAll('.page-view').forEach(p => p.classList.remove('active'));
+      document.getElementById('page-' + id).classList.add('active');
+      document.querySelectorAll('#sidebar-nav .nav-btn').forEach(b => b.classList.remove('active'));
+      if (btn) btn.classList.add('active');
+    }
+    function setTheme(mode) {
+      document.documentElement.setAttribute('data-theme', mode);
+    }
+    function toggleCell(el) {
+      el.classList.toggle('selected');
+      document.getElementById('sel-count').innerText = document.querySelectorAll('.email-cell.selected').length;
+    }
+    function notify(msg) {
+      const t = document.getElementById('toast');
+      t.innerText = msg;
+      t.style.display = 'block';
+      clearTimeout(window._t);
+      window._t = setTimeout(() => t.style.display = 'none', 3000);
+    }
+    function saveGH() {
+      localStorage.setItem('gh_owner', document.getElementById('gh-owner').value.trim());
+      localStorage.setItem('gh_repo', document.getElementById('gh-repo').value.trim());
+      localStorage.setItem('gh_token', document.getElementById('gh-token').value.trim());
+      notify('✅ GitHub connection saved in browser!');
+    }
+    function triggerGitHubAction(task) {
+      if (!localStorage.getItem('gh_token')) {
+        notify('⚠️ Pehle Settings mein GitHub PAT token save karein.');
+        return;
+      }
+      notify('🚀 Workflow triggered: ' + task);
+    }
+  </script>
+</body>
+</html>
