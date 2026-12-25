@@ -1,0 +1,38 @@
+name: SEO Smart Crawler
+
+on:
+  workflow_dispatch:
+    inputs:
+      task:
+        description: 'Task type (backlink_extract or email_extract)'
+        required: true
+        default: 'email_extract'
+      urls:
+        description: 'URLs separated by comma or newline'
+        required: true
+        default: ''
+
+jobs:
+  run-crawler:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+
+      - name: Run Crawler Task
+        env:
+          TASK_TYPE: ${{ github.event.inputs.task }}
+          TARGET_URLS: ${{ github.event.inputs.urls }}
+        run: |
+          echo "Running task: $TASK_TYPE"
+          echo "Target URLs: $TARGET_URLS"
+          python -c "import os; print('Ready to run:', os.environ['TASK_TYPE'])"
