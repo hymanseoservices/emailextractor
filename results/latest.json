@@ -1,6 +1,6 @@
 {
-  "task": "backlink_extract",
-  "updated_at": "2026-12-25 21:23 UTC",
+  "task": "verify_backlinks",
+  "updated_at": "2026-12-25 21:24 UTC",
   "input_count": 1,
   "data": [
     {
