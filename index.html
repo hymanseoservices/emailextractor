@@ -310,6 +310,10 @@
       animation: toastIn 0.2s ease forwards;
       max-width: 340px;
     }
+    .toast-msg.error {
+      border-color: rgba(244, 63, 94, 0.55);
+      border-left-color: #f43f5e;
+    }
     @keyframes toastIn {
       from { opacity: 0; transform: translateY(10px) scale(0.97); }
       to { opacity: 1; transform: translateY(0) scale(1); }
@@ -418,8 +422,8 @@
             Control your GitHub Actions crawlers, filter unique root domains, and organize verified outreach emails.
           </p>
         </div>
-        <div class="flex flex-wrap gap-2">
-          <span class="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">GitHub Ready</span>
+        <div class="flex flex-wrap gap-2" id="gh-status-area">
+          <span class="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-500/10 text-amber-400 border border-amber-500/30">Checking Token...</span>
           <span class="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-cyan-500/10 text-cyan-400 border border-cyan-500/30">Obsidian UI</span>
         </div>
       </div>
@@ -446,21 +450,21 @@
         <h3 class="text-sm font-bold flex items-center gap-2"><span class="w-6 h-6 rounded-lg bg-emerald-500/20 text-emerald-400 flex items-center justify-center text-xs font-mono">1</span> Category URL &amp; Pagination</h3>
         <div class="flex flex-col sm:flex-row gap-3">
           <input id="bf-cat-url" type="url" class="ui-input flex-1 font-mono text-xs" value="https://techbullion.com/category/fintech/" placeholder="https://example.com/category/technology/" />
-          <button onclick="showToast('🔎 Pagination check dispatched to GitHub Actions (detected 24 pages)')" class="btn-emerald whitespace-nowrap">🔎 Detect Total Pages</button>
+          <button onclick="triggerGitHubAction('detect_pages')" class="btn-emerald whitespace-nowrap">🔎 Detect Total Pages</button>
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
           <div>
             <label class="block text-xs font-semibold mb-1.5" style="color: var(--text-secondary);">From Page #</label>
-            <input type="number" min="1" value="1" class="ui-input font-mono" />
+            <input id="bf-from-page" type="number" min="1" value="1" class="ui-input font-mono" />
           </div>
           <div>
             <label class="block text-xs font-semibold mb-1.5" style="color: var(--text-secondary);">To Page #</label>
-            <input type="number" min="1" value="5" class="ui-input font-mono" />
+            <input id="bf-to-page" type="number" min="1" value="5" class="ui-input font-mono" />
           </div>
           <div>
             <label class="block text-xs font-semibold mb-1.5" style="color: var(--text-secondary);">Parallel Workers: <span id="bf-worker-val" class="text-emerald-400 font-mono">6</span></label>
             <div class="pt-2">
-              <input type="range" min="1" max="12" value="6" class="w-full" oninput="document.getElementById('bf-worker-val').textContent = this.value" />
+              <input id="bf-workers" type="range" min="1" max="12" value="6" class="w-full" oninput="document.getElementById('bf-worker-val').textContent = this.value" />
             </div>
           </div>
         </div>
@@ -469,10 +473,10 @@
       <!-- Step 1: Multiple URLs -->
       <div id="bf-mode-multi" class="glass-card p-5 space-y-4 hidden">
         <h3 class="text-sm font-bold flex items-center gap-2"><span class="w-6 h-6 rounded-lg bg-emerald-500/20 text-emerald-400 flex items-center justify-center text-xs font-mono">1</span> Multiple Category URLs (One per line)</h3>
-        <textarea rows="4" class="ui-textarea font-mono text-xs" placeholder="https://techbullion.com/fintech/&#10;https://techbullion.com/blockchain/&#10;https://example.com/category/tech/"></textarea>
+        <textarea id="bf-multi-urls" rows="4" class="ui-textarea font-mono text-xs" placeholder="https://techbullion.com/fintech/&#10;https://techbullion.com/blockchain/&#10;https://example.com/category/tech/"></textarea>
         <div class="flex flex-wrap items-center justify-between gap-3">
           <span class="text-xs" style="color: var(--text-secondary);">Each URL will be queued independently in the workflow matrix.</span>
-          <button onclick="showToast('🔎 Batch pagination detection started for all category URLs!')" class="btn-emerald">🔎 Detect Total Pages for All</button>
+          <button onclick="triggerGitHubAction('detect_pages_batch')" class="btn-emerald">🔎 Detect Total Pages for All</button>
         </div>
       </div>
 
@@ -543,8 +547,8 @@
         <!-- Action & Export Bar -->
         <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3 pt-2">
           <div class="flex flex-wrap gap-2.5">
-            <button onclick="showToast('🔥 GitHub Action triggered: extracting backlinks from selected articles...')" class="btn-emerald">🔥 Extract Backlinks</button>
-            <button onclick="showToast('🛡️ Live HTTP verification queued (Live / Broken / Redirect)')" class="btn-ghost">🛡️ Verify Live Backlinks</button>
+            <button onclick="triggerGitHubAction('backlink_extract')" class="btn-emerald">🔥 Extract Backlinks</button>
+            <button onclick="triggerGitHubAction('verify_backlinks')" class="btn-ghost">🛡️ Verify Live Backlinks</button>
           </div>
           <div class="flex flex-wrap gap-2">
             <button onclick="showToast('📊 Downloading extracted_backlinks.xlsx (Preview)')" class="px-3.5 py-2 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition-colors cursor-pointer">📊 Excel (.xlsx)</button>
@@ -573,7 +577,7 @@
         </div>
 
         <div id="ud-paste" class="ud-panel space-y-3">
-          <textarea rows="4" class="ui-textarea font-mono text-xs" placeholder="https://example.com/article-1&#10;https://blog.example.com/guide&#10;https://stripe.com/docs/payments"></textarea>
+          <textarea id="ud-urls-input" rows="4" class="ui-textarea font-mono text-xs" placeholder="https://example.com/article-1&#10;https://blog.example.com/guide&#10;https://stripe.com/docs/payments"></textarea>
         </div>
         <div id="ud-upload" class="ud-panel hidden">
           <div class="border-2 border-dashed rounded-xl p-8 text-center cursor-pointer hover:border-emerald-400 transition-colors" style="border-color: var(--border);">
@@ -589,22 +593,22 @@
           </div>
         </div>
 
-        <button onclick="showToast('🧭 Grouped 142 URLs into 68 unique root domains!')" class="btn-emerald w-full sm:w-auto">🧭 Analyze &amp; Group Unique Domains</button>
+        <button onclick="groupUniqueDomains()" class="btn-emerald w-full sm:w-auto">🧭 Analyze &amp; Group Unique Domains</button>
       </div>
 
       <!-- KPI Metrics -->
       <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div class="glass-card p-4">
           <div class="text-xs font-medium" style="color: var(--text-secondary);">Total URLs Analyzed</div>
-          <div class="text-2xl font-extrabold font-mono mt-1">142</div>
+          <div class="text-2xl font-extrabold font-mono mt-1" id="ud-total-urls">142</div>
         </div>
         <div class="glass-card p-4">
           <div class="text-xs font-medium" style="color: var(--text-secondary);">Unique Root Domains</div>
-          <div class="text-2xl font-extrabold font-mono text-emerald-400 mt-1">68</div>
+          <div class="text-2xl font-extrabold font-mono text-emerald-400 mt-1" id="ud-unique-count">68</div>
         </div>
         <div class="glass-card p-4">
           <div class="text-xs font-medium" style="color: var(--text-secondary);">Duplicates Removed</div>
-          <div class="text-2xl font-extrabold font-mono text-cyan-400 mt-1">74</div>
+          <div class="text-2xl font-extrabold font-mono text-cyan-400 mt-1" id="ud-dup-count">74</div>
         </div>
       </div>
 
@@ -619,7 +623,7 @@
               <th>Status</th>
             </tr>
           </thead>
-          <tbody>
+          <tbody id="ud-tbody">
             <tr>
               <td class="font-bold font-mono text-emerald-400">stripe.com</td>
               <td class="font-mono text-xs">https://stripe.com/payments/checkout</td>
@@ -830,7 +834,7 @@
               <th>Status</th>
             </tr>
           </thead>
-          <tbody>
+          <tbody id="history-tbody">
             <tr>
               <td class="font-mono text-xs">2026-12-26 00:18</td>
               <td class="font-semibold">Backlink Finder</td>
@@ -889,7 +893,7 @@
 
         <div id="db-dead" class="db-panel hidden space-y-3">
           <p class="text-sm" style="color: var(--text-secondary);"><strong>12 dead / timed-out sites</strong> queued in <code class="text-emerald-400">dead_sites_queue.json</code> for background re-check.</p>
-          <button onclick="showToast('🔄 Dead-sites re-check workflow dispatched to GitHub Actions')" class="btn-emerald">🔄 Re-Check Dead Sites Now</button>
+          <button onclick="triggerGitHubAction('recheck_dead_sites')" class="btn-emerald">🔄 Re-Check Dead Sites Now</button>
         </div>
 
         <div id="db-blacklist" class="db-panel hidden">
@@ -956,8 +960,141 @@
 
   <script>
     /* =====================================================================
-       INTERACTIVE DASHBOARD CONTROLLER
+       INTERACTIVE DASHBOARD CONTROLLER + GITHUB ACTIONS API TRIGGER
        ===================================================================== */
+
+    function updateStatusBadge() {
+      const area = document.getElementById('gh-status-area');
+      const token = localStorage.getItem('gh_token');
+      if (token) {
+        area.innerHTML = `
+          <span class="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">● GitHub Connected</span>
+          <span class="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-cyan-500/10 text-cyan-400 border border-cyan-500/30">Obsidian UI</span>
+        `;
+      } else {
+        area.innerHTML = `
+          <span class="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-500/10 text-amber-400 border border-amber-500/30">⚠ Token Missing</span>
+          <span class="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-cyan-500/10 text-cyan-400 border border-cyan-500/30">Obsidian UI</span>
+        `;
+      }
+    }
+
+    function loadGitHubSettings() {
+      document.getElementById('gh-owner').value = localStorage.getItem('gh_owner') || 'hymanseoservices';
+      document.getElementById('gh-repo').value = localStorage.getItem('gh_repo') || 'emailextractor';
+      const token = localStorage.getItem('gh_token') || '';
+      if (token) document.getElementById('gh-token').value = token;
+      updateStatusBadge();
+    }
+
+    function addHistoryLog(tool, target, metric, status, isError = false) {
+      const tbody = document.getElementById('history-tbody');
+      if (!tbody) return;
+      const now = new Date().toISOString().slice(0, 16).replace('T', ' ');
+      const badgeClass = isError
+        ? 'bg-rose-500/15 text-rose-400'
+        : 'bg-emerald-500/15 text-emerald-400';
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td class="font-mono text-xs">${now}</td>
+        <td class="font-semibold">${tool}</td>
+        <td class="font-mono text-xs">${target || '—'}</td>
+        <td class="font-mono text-emerald-400">${metric}</td>
+        <td><span class="px-2 py-0.5 rounded-full text-[11px] font-semibold ${badgeClass}">${status}</span></td>
+      `;
+      tbody.prepend(tr);
+    }
+
+    // Real GitHub Actions workflow_dispatch Trigger
+    async function triggerGitHubAction(task) {
+      const owner = (localStorage.getItem('gh_owner') || 'hymanseoservices').trim();
+      const repo = (localStorage.getItem('gh_repo') || 'emailextractor').trim();
+      const token = (localStorage.getItem('gh_token') || '').trim();
+
+      if (!token) {
+        showToast('⚠️ Pehle Settings mein GitHub PAT token save karein.', true);
+        return;
+      }
+
+      let urls = '';
+      if (task === 'detect_pages_batch') {
+        urls = (document.getElementById('bf-multi-urls')?.value || '').trim();
+      } else {
+        urls = (document.getElementById('bf-cat-url')?.value || '').trim();
+      }
+
+      showToast('🚀 GitHub Actions start ho raha hai: ' + task + ' ...');
+
+      try {
+        const res = await fetch(`https://api.github.com/repos/${owner}/${repo}/actions/workflows/crawler.yml/dispatches`, {
+          method: 'POST',
+          headers: {
+            'Accept': 'application/vnd.github+json',
+            'Authorization': `Bearer ${token}`,
+            'X-GitHub-Api-Version': '2022-11-28',
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            ref: 'main',
+            inputs: {
+              task: task,
+              urls: urls
+            }
+          })
+        });
+
+        if (res.status === 204) {
+          showToast('✅ Live! GitHub Actions par ' + task + ' shuru ho gaya hai.');
+          addHistoryLog('GitHub Action', urls.slice(0, 40), task, 'Dispatched');
+        } else {
+          const errText = await res.text();
+          showToast('❌ Error (' + res.status + '): Token ya crawler.yml check karein.', true);
+          addHistoryLog('GitHub Action', urls.slice(0, 40), task, 'Error ' + res.status, true);
+          console.error('GitHub API Error:', res.status, errText);
+        }
+      } catch (err) {
+        showToast('❌ Network Error: ' + err.message, true);
+      }
+    }
+
+    // Real client-side Unique Domain Grouping
+    function groupUniqueDomains() {
+      const raw = (document.getElementById('ud-urls-input')?.value || '').trim();
+      if (!raw) {
+        showToast('⚠️ Pehle Paste URLs box mein kuch URLs dalein.', true);
+        return;
+      }
+      const lines = raw.split(/\s+/).filter(Boolean);
+      const map = new Map();
+      lines.forEach(line => {
+        try {
+          const full = line.startsWith('http') ? line : 'https://' + line;
+          const host = new URL(full).hostname.replace(/^www\./, '').toLowerCase();
+          if (!map.has(host)) map.set(host, { rep: full, count: 0 });
+          map.get(host).count += 1;
+        } catch (e) {}
+      });
+
+      const tbody = document.getElementById('ud-tbody');
+      tbody.innerHTML = '';
+      map.forEach((info, domain) => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td class="font-bold font-mono text-emerald-400">${domain}</td>
+          <td class="font-mono text-xs">${info.rep}</td>
+          <td class="font-mono">${info.count}</td>
+          <td><span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-400">Unique (Kept)</span></td>
+        `;
+        tbody.appendChild(tr);
+      });
+
+      const uniqueCount = map.size;
+      const dupCount = Math.max(0, lines.length - uniqueCount);
+      document.getElementById('ud-total-urls').textContent = lines.length;
+      document.getElementById('ud-unique-count').textContent = uniqueCount;
+      document.getElementById('ud-dup-count').textContent = dupCount;
+      showToast(`🧭 Grouped ${lines.length} URLs into ${uniqueCount} unique root domains!`);
+    }
 
     // Page Navigation
     function navigate(pageId, btnEl) {
@@ -968,7 +1105,6 @@
       document.querySelectorAll('#sidebar-nav .nav-item').forEach(b => b.classList.remove('active'));
       if (btnEl) btnEl.classList.add('active');
 
-      // Close mobile drawer automatically on selection
       if (window.innerWidth < 1024) {
         toggleMobileSidebar(false);
       }
@@ -988,7 +1124,7 @@
       }
     }
 
-    // Theme Switcher (Emerald Obsidian Dark / Clean Daylight)
+    // Theme Switcher
     function setTheme(mode) {
       document.documentElement.setAttribute('data-theme', mode);
       const darkBtn = document.getElementById('theme-btn-dark');
@@ -1067,7 +1203,7 @@
       const input = document.getElementById('blocklist-input');
       const val = input.value.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
       if (!val || !val.includes('.')) {
-        showToast('⚠️ Please enter a valid domain (e.g. example.com)');
+        showToast('⚠️ Please enter a valid domain (e.g. example.com)', true);
         return;
       }
       const chip = document.createElement('span');
@@ -1084,17 +1220,18 @@
         localStorage.setItem('gh_owner', document.getElementById('gh-owner').value.trim());
         localStorage.setItem('gh_repo', document.getElementById('gh-repo').value.trim());
         localStorage.setItem('gh_token', document.getElementById('gh-token').value.trim());
+        updateStatusBadge();
         showToast('✅ GitHub connection settings saved locally!');
       } catch (e) {
-        showToast('⚠️ Could not save settings to localStorage.');
+        showToast('⚠️ Could not save settings to localStorage.', true);
       }
     }
 
     // Toast Notification Utility
-    function showToast(message) {
+    function showToast(message, isError = false) {
       const container = document.getElementById('toast-container');
       const toast = document.createElement('div');
-      toast.className = 'toast-msg';
+      toast.className = isError ? 'toast-msg error' : 'toast-msg';
       toast.textContent = message;
       container.appendChild(toast);
       setTimeout(() => {
@@ -1102,8 +1239,11 @@
         toast.style.transform = 'translateY(8px)';
         toast.style.transition = 'all 0.2s ease';
         setTimeout(() => toast.remove(), 220);
-      }, 2800);
+      }, 3200);
     }
+
+    // Initialize saved settings on page load
+    loadGitHubSettings();
   </script>
 </body>
 </html>
