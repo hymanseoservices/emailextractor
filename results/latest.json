@@ -1,0 +1,12 @@
+{
+  "task": "detect_pages",
+  "updated_at": "2026-12-25 21:01 UTC",
+  "input_count": 1,
+  "data": [
+    {
+      "url": "https://techbullion.com/category/fintech/",
+      "total_pages": 167,
+      "status": 200
+    }
+  ]
+}
