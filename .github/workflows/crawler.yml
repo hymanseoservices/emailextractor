@@ -4,13 +4,16 @@ on:
   workflow_dispatch:
     inputs:
       task:
-        description: 'Task type (backlink_extract or email_extract)'
+        description: 'Task type'
         required: true
-        default: 'email_extract'
+        default: 'backlink_extract'
       urls:
         description: 'URLs separated by comma or newline'
         required: true
         default: ''
+
+permissions:
+  contents: write
 
 jobs:
   run-crawler:
@@ -25,14 +28,18 @@ jobs:
           python-version: '3.11'
 
       - name: Install dependencies
-        run: |
-          pip install -r requirements.txt
+        run: pip install requests beautifulsoup4 pandas
 
-      - name: Run Crawler Task
+      - name: Run Crawler
         env:
           TASK_TYPE: ${{ github.event.inputs.task }}
           TARGET_URLS: ${{ github.event.inputs.urls }}
+        run: python crawler_runner.py
+
+      - name: Commit & Push Results
         run: |
-          echo "Running task: $TASK_TYPE"
-          echo "Target URLs: $TARGET_URLS"
-          python -c "import os; print('Ready to run:', os.environ['TASK_TYPE'])"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add results/
+          git diff --cached --quiet || git commit -m "Update crawl results (${{ github.event.inputs.task }})"
+          git push
