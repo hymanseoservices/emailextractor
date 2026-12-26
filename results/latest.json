@@ -1,70 +1,12 @@
 {
-  "task": "verify_backlinks",
-  "updated_at": "2026-12-25 21:24 UTC",
+  "task": "detect_pages",
+  "updated_at": "2026-12-26 01:42 UTC",
   "input_count": 1,
   "data": [
     {
-      "source_url": "https://techbullion.com/category/fintech/",
-      "backlink_url": "https://www.google.com/preferences/source?q=techbullion.com",
-      "target_domain": "google.com",
-      "anchor": "Add to Preferred Sources",
-      "type": "DoFollow"
-    },
-    {
-      "source_url": "https://techbullion.com/category/fintech/",
-      "backlink_url": "https://twitter.com/TechBullion",
-      "target_domain": "twitter.com",
-      "anchor": "",
-      "type": "DoFollow"
-    },
-    {
-      "source_url": "https://techbullion.com/category/fintech/",
-      "backlink_url": "https://www.facebook.com/TechBullion",
-      "target_domain": "facebook.com",
-      "anchor": "",
-      "type": "DoFollow"
-    },
-    {
-      "source_url": "https://techbullion.com/category/fintech/",
-      "backlink_url": "https://www.youtube.com/@techbullion/videos",
-      "target_domain": "youtube.com",
-      "anchor": "",
-      "type": "DoFollow"
-    },
-    {
-      "source_url": "https://techbullion.com/category/fintech/",
-      "backlink_url": "https://www.linkedin.com/company/techbullion",
-      "target_domain": "linkedin.com",
-      "anchor": "",
-      "type": "DoFollow"
-    },
-    {
-      "source_url": "https://techbullion.com/category/fintech/",
-      "backlink_url": "https://www.linkedin.com/sharing/share-offsite/?url=https%3A%2F%2Ftechbullion.com%2Ffintech%2F",
-      "target_domain": "linkedin.com",
-      "anchor": "",
-      "type": "NoFollow"
-    },
-    {
-      "source_url": "https://techbullion.com/category/fintech/",
-      "backlink_url": "https://x.com/intent/post?url=https%3A%2F%2Ftechbullion.com%2Ffintech%2F&text=Fintech%20News%20%7C%20TechBullion&via=TechBullion",
-      "target_domain": "x.com",
-      "anchor": "",
-      "type": "NoFollow"
-    },
-    {
-      "source_url": "https://techbullion.com/category/fintech/",
-      "backlink_url": "https://www.facebook.com/sharer/sharer.php?u=https%3A%2F%2Ftechbullion.com%2Ffintech%2F",
-      "target_domain": "facebook.com",
-      "anchor": "",
-      "type": "NoFollow"
-    },
-    {
-      "source_url": "https://techbullion.com/category/fintech/",
-      "backlink_url": "https://wa.me/?text=Fintech%20News%20%7C%20TechBullion%20https%3A%2F%2Ftechbullion.com%2Ffintech%2F",
-      "target_domain": "wa.me",
-      "anchor": "",
-      "type": "NoFollow"
+      "url": "https://techbullion.com/category/fintech/",
+      "total_pages": 167,
+      "status": 200
     }
   ]
 }

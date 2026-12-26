@@ -1,10 +1,2 @@
-source_url,backlink_url,target_domain,anchor,type
-https://techbullion.com/category/fintech/,https://www.google.com/preferences/source?q=techbullion.com,google.com,Add to Preferred Sources,DoFollow
-https://techbullion.com/category/fintech/,https://twitter.com/TechBullion,twitter.com,,DoFollow
-https://techbullion.com/category/fintech/,https://www.facebook.com/TechBullion,facebook.com,,DoFollow
-https://techbullion.com/category/fintech/,https://www.youtube.com/@techbullion/videos,youtube.com,,DoFollow
-https://techbullion.com/category/fintech/,https://www.linkedin.com/company/techbullion,linkedin.com,,DoFollow
-https://techbullion.com/category/fintech/,https://www.linkedin.com/sharing/share-offsite/?url=https%3A%2F%2Ftechbullion.com%2Ffintech%2F,linkedin.com,,NoFollow
-https://techbullion.com/category/fintech/,https://x.com/intent/post?url=https%3A%2F%2Ftechbullion.com%2Ffintech%2F&text=Fintech%20News%20%7C%20TechBullion&via=TechBullion,x.com,,NoFollow
-https://techbullion.com/category/fintech/,https://www.facebook.com/sharer/sharer.php?u=https%3A%2F%2Ftechbullion.com%2Ffintech%2F,facebook.com,,NoFollow
-https://techbullion.com/category/fintech/,https://wa.me/?text=Fintech%20News%20%7C%20TechBullion%20https%3A%2F%2Ftechbullion.com%2Ffintech%2F,wa.me,,NoFollow
+url,total_pages,status
+https://techbullion.com/category/fintech/,167,200
